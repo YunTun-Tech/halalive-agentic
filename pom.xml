@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.halalive</groupId>
         <artifactId>halalive-parent</artifactId>
-        <version>0.5.27-RELEASE</version>
+        <version>0.5.52-RELEASE</version>
         <relativePath/>
     </parent>
 
