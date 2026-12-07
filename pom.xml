@@ -7,12 +7,12 @@
     <parent>
         <groupId>com.halalive</groupId>
         <artifactId>halalive-parent</artifactId>
-        <version>0.5.24-RELEASE</version>
+        <version>0.5.27-RELEASE</version>
         <relativePath/>
     </parent>
 
     <artifactId>halalive-agentic</artifactId>
-    <version>0.1.19-RELEASE</version>
+    <version>0.1.21-RELEASE</version>
     <packaging>jar</packaging>
 
     <name>halalive-agentic</name>
