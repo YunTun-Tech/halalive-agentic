@@ -282,7 +282,7 @@ public final class OpenAiLlmClient implements LlmClient {
         if (d.getParameters() != null) {
             for (ToolDefinition.ParameterDef p : d.getParameters()) {
                 Map<String, Object> spec = new LinkedHashMap<>();
-                spec.put("type", p.getType() == null ? "string" : p.getType());
+                spec.put("type", jsonType(p.getType()));
                 if (p.getDescription() != null) {
                     spec.put("description", p.getDescription());
                 }
@@ -299,6 +299,44 @@ public final class OpenAiLlmClient implements LlmClient {
             schema.put("required", required);
         }
         return schema;
+    }
+
+    /**
+     * Java 侧习惯写 long / int / double / bool，JSON Schema 只认
+     * string / number / integer / boolean / object / array / null。
+     * 一旦某个工具的 schema 带了 "long"，模型 API 会整包 400
+     * （"Invalid schema for function 'xxx'"），同一次请求里的其它工具全部失效 ——
+     * 智能客服就是这么被一个无关的 import_external_content 工具打挂的。
+     */
+    static String jsonType(String type) {
+        if (type == null || type.isBlank()) {
+            return "string";
+        }
+        switch (type.trim().toLowerCase()) {
+            case "long":
+            case "int":
+            case "short":
+            case "byte":
+            case "bigint":
+            case "integer":
+                return "integer";
+            case "double":
+            case "float":
+            case "bigdecimal":
+            case "number":
+                return "number";
+            case "bool":
+            case "boolean":
+                return "boolean";
+            case "list":
+            case "array":
+                return "array";
+            case "map":
+            case "object":
+                return "object";
+            default:
+                return type.trim();
+        }
     }
 
     @SuppressWarnings("unchecked")
