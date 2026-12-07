@@ -24,6 +24,7 @@ public final class GuardrailChain implements Guardrail {
     @Override
     public Decision check(Stage stage, String text) {
         String current = text;
+        String lastReason = null;
         for (Guardrail g : guards) {
             Decision d = g.check(stage, current);
             if (d == null || d.verdict() == Verdict.PASS) {
@@ -33,8 +34,9 @@ public final class GuardrailChain implements Guardrail {
                 return d;
             }
             current = d.text() == null ? current : d.text();
+            lastReason = d.reason() == null ? lastReason : d.reason();
         }
-        return current.equals(text) ? Decision.pass() : Decision.rewrite(current, "rewritten by guardrail chain");
+        return current.equals(text) ? Decision.pass() : Decision.rewrite(current, lastReason);
     }
 
     public int size() {
