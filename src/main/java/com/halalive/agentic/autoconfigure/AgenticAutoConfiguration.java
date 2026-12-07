@@ -74,4 +74,26 @@ public class AgenticAutoConfiguration {
     public MetricsSink agenticMetricsSink() {
         return new InMemoryMetricsSink();
     }
+
+    /**
+     * 调度器：业务侧实现 {@link com.halalive.agentic.dispatch.AgentProvider} 声明蓝图，
+     * 启动时全部注册进 {@link BlueprintRegistry}，这里按 id 调度。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public com.halalive.agentic.dispatch.AgentDispatcher agenticAgentDispatcher(
+            BlueprintRegistry blueprintRegistry,
+            LlmClient llm,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.dispatch.AgentProvider> providers) {
+        providers.orderedStream().forEach(p -> {
+            try {
+                blueprintRegistry.register(p.blueprint());
+            } catch (RuntimeException e) {
+                log.warn("[agentic] agent blueprint rejected ({}): {}", p.getClass().getSimpleName(), e.getMessage());
+            }
+        });
+        log.info("[agentic] agents: {}", blueprintRegistry.list().stream()
+                .map(com.halalive.agentic.blueprint.AgentBlueprint::id).toList());
+        return new com.halalive.agentic.dispatch.AgentDispatcher(blueprintRegistry, llm);
+    }
 }

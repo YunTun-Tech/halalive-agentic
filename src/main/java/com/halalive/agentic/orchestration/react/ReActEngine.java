@@ -181,6 +181,20 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                 messages.add(contextAssembler.clip(
                         new LlmClient.Message("tool", observation(call, result), call.id(), List.of())));
             }
+            // 业务侧的结束时机：每轮工具跑完问一次，CONTINUE 才继续
+            Object rawCondition = ctx.getExtensions() == null ? null
+                    : ctx.getExtensions().get(com.halalive.agentic.orchestration.StopCondition.KEY);
+            if (rawCondition instanceof com.halalive.agentic.orchestration.StopCondition condition) {
+                com.halalive.agentic.orchestration.StopCondition.Decision decision = condition.evaluate(
+                        new com.halalive.agentic.orchestration.StopCondition.Progress(
+                                steps + 1, maxSteps, List.copyOf(records), ctx.getInput()));
+                if (decision != null
+                        && decision.verdict() != com.halalive.agentic.orchestration.StopCondition.Verdict.CONTINUE) {
+                    answer = "[stop:" + decision.verdict() + "] "
+                            + (decision.reason() == null ? "" : decision.reason());
+                    break;
+                }
+            }
         }
 
         if (answer == null) {

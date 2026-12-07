@@ -29,11 +29,22 @@ public record AgentBlueprint(String id,
                              String space,
                              long tenantId,
                              List<Tool> tools,
-                             ModeOptions options) {
+                             ModeOptions options,
+                             String displayName,
+                             String description,
+                             String category,
+                             com.halalive.agentic.orchestration.StopCondition stopCondition) {
 
     public AgentBlueprint {
         tools = tools == null ? List.of() : List.copyOf(tools);
         options = options == null ? ModeOptions.defaults() : options;
+        displayName = displayName == null || displayName.isBlank() ? id : displayName;
+    }
+
+    /** 兼容老构造：只给核心字段，展示信息按 id 兜底、结束时机按 maxSteps 兜底。 */
+    public AgentBlueprint(String id, String model, String instructions, ExecutionMode mode,
+                          String space, long tenantId, List<Tool> tools, ModeOptions options) {
+        this(id, model, instructions, mode, space, tenantId, tools, options, null, null, null, null);
     }
 
     public static Builder builder() {
@@ -49,6 +60,10 @@ public record AgentBlueprint(String id,
         private long tenantId = 1;
         private List<Tool> tools = List.of();
         private ModeOptions options = ModeOptions.defaults();
+        private String displayName;
+        private String description;
+        private String category;
+        private com.halalive.agentic.orchestration.StopCondition stopCondition;
 
         public Builder id(String id) {
             this.id = id;
@@ -90,8 +105,29 @@ public record AgentBlueprint(String id,
             return this;
         }
 
+        public Builder displayName(String displayName) {
+            this.displayName = displayName;
+            return this;
+        }
+
+        public Builder description(String description) {
+            this.description = description;
+            return this;
+        }
+
+        public Builder category(String category) {
+            this.category = category;
+            return this;
+        }
+
+        public Builder stopCondition(com.halalive.agentic.orchestration.StopCondition stopCondition) {
+            this.stopCondition = stopCondition;
+            return this;
+        }
+
         public AgentBlueprint build() {
-            return new AgentBlueprint(id, model, instructions, mode, space, tenantId, tools, options);
+            return new AgentBlueprint(id, model, instructions, mode, space, tenantId, tools, options,
+                    displayName, description, category, stopCondition);
         }
     }
 }

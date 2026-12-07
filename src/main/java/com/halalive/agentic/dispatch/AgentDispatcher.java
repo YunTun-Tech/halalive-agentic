@@ -1,0 +1,140 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2026 halalive.com
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+
+package com.halalive.agentic.dispatch;
+
+import com.halalive.agentic.agent.AgentContext;
+import com.halalive.agentic.agent.AgentResult;
+import com.halalive.agentic.blueprint.AgentBlueprint;
+import com.halalive.agentic.blueprint.BlueprintRegistry;
+import com.halalive.agentic.blueprint.BusinessAgent;
+import com.halalive.agentic.orchestration.llm.LlmClient;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 调度器：按智能体 id 从 {@link BlueprintRegistry} 取蓝图，构建 {@link BusinessAgent} 并执行。
+ *
+ * <p>未注册的 id 不抛异常，返回失败结果（带上已注册清单），避免定时任务里静默成功。
+ * 业务侧只实现 {@link AgentProvider} 声明蓝图，不关心构建与执行细节。</p>
+ */
+@Slf4j
+@RequiredArgsConstructor
+public class AgentDispatcher {
+
+    private static final String LOG_TAG = "[AGENT-DISPATCH]";
+
+    private final BlueprintRegistry registry;
+    private final LlmClient llm;
+
+    /** 是否已注册该智能体。 */
+    public boolean isRegistered(String agentType) {
+        return registry.find(agentType).isPresent();
+    }
+
+    public Optional<AgentBlueprint> resolve(String agentType) {
+        return registry.find(agentType);
+    }
+
+    /** 构建可运行的智能体；类型未注册时返回 {@code null}。 */
+    public BusinessAgent build(String agentType) {
+        Optional<AgentBlueprint> blueprint = registry.find(agentType);
+        if (blueprint.isEmpty()) {
+            log.warn(LOG_TAG + " Unregistered agentType='{}'. Registered: {}", agentType, registeredTypes());
+            return null;
+        }
+        return new BusinessAgent(blueprint.get(), llm);
+    }
+
+    /** 执行一次；input 作为这次任务的入参。 */
+    public AgentResult execute(String agentType, String taskId, Map<String, Object> input) {
+        return execute(agentType, taskId, input, null);
+    }
+
+    /** 带扩展上下文的执行（取消标记、渠道等由调用方塞 extensions）。 */
+    public AgentResult execute(String agentType, String taskId, Map<String, Object> input,
+                               Map<String, Object> extensions) {
+        BusinessAgent agent = build(agentType);
+        if (agent == null) {
+            return AgentResult.builder()
+                    .success(false)
+                    .message("未注册的智能体类型: " + agentType + "（已注册: " + registeredTypes() + "）")
+                    .output(input)
+                    .build();
+        }
+        try (agent) {
+            Map<String, Object> ext = new java.util.LinkedHashMap<>();
+            if (extensions != null) {
+                ext.putAll(extensions);
+            }
+            if (agent.blueprint().stopCondition() != null) {
+                ext.put(com.halalive.agentic.orchestration.StopCondition.KEY, agent.blueprint().stopCondition());
+            }
+            AgentContext ctx = AgentContext.builder()
+                    .taskId(taskId)
+                    .input(input != null ? input : Map.of())
+                    .toolRegistry(agent.tools())
+                    .extensions(ext)
+                    .build();
+            long started = System.currentTimeMillis();
+            AgentResult result = agent.agent().execute(ctx).join();
+            long ms = System.currentTimeMillis() - started;
+            if (result != null && !result.isSuccess()) {
+                log.warn(LOG_TAG + " executed with failure: type={} task={} ms={} msg={}",
+                        agentType, taskId, ms, result.getMessage());
+            } else {
+                log.debug(LOG_TAG + " executed: type={} task={} ms={}", agentType, taskId, ms);
+            }
+            return result;
+        }
+    }
+
+    /** 后台目录页：有哪些智能体、能用哪些工具、用哪个模型。 */
+    public List<Map<String, Object>> describeAll() {
+        return registry.list().stream().map(bp -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("agentType", bp.id());
+            m.put("displayName", bp.displayName());
+            m.put("category", bp.category());
+            m.put("description", bp.description());
+            m.put("model", bp.model());
+            m.put("version", null);
+            m.put("executionMode", bp.mode() == null ? null : bp.mode().name());
+            m.put("capabilities", List.of());
+            m.put("toolNames", bp.tools().stream().map(t -> t.getDefinition().getName()).toList());
+            m.put("toolCount", bp.tools().size());
+            return m;
+        }).toList();
+    }
+
+    public List<String> registeredTypes() {
+        return registry.list().stream().map(AgentBlueprint::id).toList();
+    }
+}
