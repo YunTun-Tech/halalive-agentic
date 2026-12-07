@@ -1,0 +1,118 @@
+{
+  "rules": [
+    {
+      "id": "diet-pork",
+      "key": "rule_dietary_pork",
+      "meaning": "RULE",
+      "source": "EXPLICIT",
+      "confidenceK": 1000,
+      "patterns": [
+        "不吃猪肉",
+        "忌猪肉",
+        "no\\s*pork",
+        "without\\s*pork"
+      ],
+      "value": "不吃猪肉（含猪油、明胶的也不要）"
+    },
+    {
+      "id": "no-alcohol",
+      "key": "rule_no_alcohol",
+      "meaning": "RULE",
+      "source": "EXPLICIT",
+      "confidenceK": 1000,
+      "patterns": [
+        "不喝酒",
+        "忌酒",
+        "no\\s*alcohol",
+        "without\\s*alcohol"
+      ],
+      "value": "不喝酒（含酒精调味料也不要）"
+    },
+    {
+      "id": "lang-zh",
+      "key": "pref_lang",
+      "meaning": "PREFERENCE",
+      "source": "EXPLICIT",
+      "confidenceK": 950,
+      "patterns": [
+        "说中文",
+        "讲中文",
+        "用中文",
+        "speak\\s*chinese"
+      ],
+      "value": "沟通语言：中文"
+    },
+    {
+      "id": "lang-en",
+      "key": "pref_lang",
+      "meaning": "PREFERENCE",
+      "source": "EXPLICIT",
+      "confidenceK": 950,
+      "patterns": [
+        "speak\\s*english",
+        "用英语",
+        "英文沟通"
+      ],
+      "value": "沟通语言：英语"
+    },
+    {
+      "id": "lang-ar",
+      "key": "pref_lang",
+      "meaning": "PREFERENCE",
+      "source": "EXPLICIT",
+      "confidenceK": 950,
+      "patterns": [
+        "阿拉伯语",
+        "speak\\s*arabic",
+        "العربية"
+      ],
+      "value": "沟通语言：阿拉伯语"
+    },
+    {
+      "id": "channel-wa",
+      "key": "pref_channel",
+      "meaning": "PREFERENCE",
+      "source": "EXPLICIT",
+      "confidenceK": 900,
+      "patterns": [
+        "whatsapp"
+      ],
+      "value": "首选 WhatsApp 沟通"
+    },
+    {
+      "id": "channel-mail",
+      "key": "pref_channel",
+      "meaning": "PREFERENCE",
+      "source": "EXPLICIT",
+      "confidenceK": 880,
+      "patterns": [
+        "邮件",
+        "email",
+        "e-mail"
+      ],
+      "value": "首选邮件沟通"
+    },
+    {
+      "id": "hq-city",
+      "key": "fact_hq_city",
+      "meaning": "FACT",
+      "source": "EXPLICIT",
+      "confidenceK": 850,
+      "patterns": [
+        "(?:总部|公司|工厂)?(?:在|位于|based\\s*in)\\s*([\\u4e00-\\u9fa5A-Za-z ]{2,20})"
+      ],
+      "value": "总部在{1}"
+    },
+    {
+      "id": "monthly-volume",
+      "key": "fact_monthly_volume",
+      "meaning": "FACT",
+      "source": "EXPLICIT",
+      "confidenceK": 900,
+      "patterns": [
+        "(?:每月|每个月|monthly)\\s*(?:采购|采购量|order)?\\s*([0-9][0-9,.]*)\\s*([万个千kK]?\\s*(?:个|件|箱|袋|pcs|units))?"
+      ],
+      "value": "每月采购 {1}{2}"
+    }
+  ]
+}

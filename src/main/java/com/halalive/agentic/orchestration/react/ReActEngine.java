@@ -1,0 +1,321 @@
+/*
+ * Copyright (c) 2026 HalaLive.
+ */
+package com.halalive.agentic.orchestration.react;
+
+import com.halalive.agentic.orchestration.AgentEngine;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.halalive.agentic.agent.Agent;
+import com.halalive.agentic.approval.ApprovalDecision;
+import com.halalive.agentic.approval.ApprovalGate;
+import com.halalive.agentic.approval.ApprovalRequest;
+import com.halalive.agentic.agent.AgentContext;
+import com.halalive.agentic.agent.AgentResult;
+import com.halalive.agentic.capability.DefaultToolRegistry;
+import com.halalive.agentic.capability.Tool;
+import com.halalive.agentic.capability.ToolDefinition;
+import com.halalive.agentic.capability.ToolInput;
+import com.halalive.agentic.capability.ToolRegistry;
+import com.halalive.agentic.capability.ToolResult;
+import com.halalive.agentic.session.Session;
+import com.halalive.agentic.session.SessionMemoryBridge;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * ReAct 执行引擎：思考 → 调工具 → 看观察结果 → 再思考，直到给出最终回答或到步数上限。
+ *
+ * <p>一轮循环：</p>
+ * <pre>
+ * system(instructions + 记忆块) + user(输入)
+ *   → llm.complete(...)
+ *   → 有 toolCalls？ 执行 → 追加 tool 观察 → 继续
+ *   → 无 toolCalls？ 收敛为最终回答
+ * </pre>
+ *
+ * <p>三个硬约束：</p>
+ * <ul>
+ *   <li>步数上限（默认 8）——防止模型自我循环烧钱；</li>
+ *   <li>工具失败不中断——把错误当观察结果回灌，模型自己决定重试或换路；</li>
+ *   <li>未知工具不崩——回灌 "tool not found"，并记录在 ToolCallRecord。</li>
+ * </ul>
+ *
+ * <p>记忆集成是可选的：传入 {@link SessionMemoryBridge} 且 context 里有 Session 时，
+ * 循环前注入记忆块、循环后写回会话并抽取经验。</p>
+ *
+ * @author devon
+ */
+public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final LlmClient llm;
+    private final SessionMemoryBridge memoryBridge;
+    private final ExecutorService executor;
+    private final int maxSteps;
+    private final double temperature;
+    private final long toolTimeoutMs;
+    private final ApprovalGate approvalGate;
+
+    public ReActEngine(LlmClient llm) {
+        this(llm, null, 8, 0.2, 30_000, null);
+    }
+
+    public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
+                       double temperature, long toolTimeoutMs) {
+        this(llm, memoryBridge, maxSteps, temperature, toolTimeoutMs, null);
+    }
+
+    /**
+     * @param approvalGate 工具 requireApproval 时的闸门；为 null 时默认拒绝（安全优先）
+     */
+    public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
+                       double temperature, long toolTimeoutMs, ApprovalGate approvalGate) {
+        this.llm = llm;
+        this.memoryBridge = memoryBridge;
+        this.maxSteps = maxSteps <= 0 ? 8 : maxSteps;
+        this.temperature = temperature;
+        this.toolTimeoutMs = toolTimeoutMs <= 0 ? 30_000 : toolTimeoutMs;
+        this.approvalGate = approvalGate;
+        this.executor = Executors.newFixedThreadPool(4, r -> {
+            Thread t = new Thread(r, "agent-react-" + System.nanoTime() % 1000);
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @Override
+    public CompletableFuture<AgentResult> execute(Agent agent, AgentContext ctx) {
+        return CompletableFuture.supplyAsync(() -> run(agent, ctx, null), executor);
+    }
+
+    /** 流式：token 边到边推，工具事件单独回调；返回 Future 在整轮结束完成。 */
+    @Override
+    public CompletableFuture<AgentResult> executeStream(Agent agent, AgentContext ctx, AgentStreamSink sink) {
+        return CompletableFuture.supplyAsync(() -> run(agent, ctx, sink), executor);
+    }
+
+    private AgentResult run(Agent agent, AgentContext ctx, AgentStreamSink sink) {
+        Instant startedAt = Instant.now();
+        Session session = ctx == null ? null : ctx.getSession();
+        String userText = userText(ctx);
+
+        String memoryBlock = "";
+        if (memoryBridge != null && session != null) {
+            try {
+                memoryBlock = memoryBridge.beforeTurn(session, userText);
+            } catch (RuntimeException ignored) {
+                memoryBlock = "";   // 记忆不可用不阻断对话
+            }
+        }
+
+        List<LlmClient.Message> messages = new ArrayList<>();
+        messages.add(new LlmClient.Message("system", systemPrompt(agent, memoryBlock)));
+        messages.add(new LlmClient.Message("user", userText));
+
+        ToolRegistry registry = registry(ctx);
+        List<ToolDefinition> tools = registry.listAll().stream()
+                .map(Tool::getResolvedDefinition)
+                .toList();
+
+        List<AgentResult.ToolCallRecord> records = new ArrayList<>();
+        String answer = null;
+        int steps = 0;
+        int promptTokens = 0;
+        int completionTokens = 0;
+
+        for (; steps < maxSteps; steps++) {
+            LlmClient.ChatRequest request = new LlmClient.ChatRequest(
+                    agent.getModel(), List.copyOf(messages), tools, temperature);
+            LlmClient.ChatResponse resp = sink == null
+                    ? llm.complete(request)
+                    : llm.completeStream(request, new LlmClient.StreamListener() {
+                        @Override
+                        public void onDelta(String token) {
+                            sink.onToken(token);
+                        }
+                    });
+            if (resp == null) {
+                return fail("模型无响应", startedAt, records);
+            }
+            promptTokens += resp.promptTokens();
+            completionTokens += resp.completionTokens();
+            if (!resp.hasToolCalls()) {
+                answer = resp.content() == null ? "" : resp.content();
+                break;
+            }
+            messages.add(new LlmClient.Message("assistant", resp.content(), null, resp.toolCalls()));
+            for (LlmClient.ToolCall call : resp.toolCalls()) {
+                if (sink != null) {
+                    sink.onToolCall(call.name(), call.arguments());
+                }
+                ToolResult result = invoke(registry, call, agent, session);
+                if (sink != null) {
+                    sink.onToolResult(call.name(), result.isSuccess(), result.getData());
+                }
+                records.add(toRecord(call, result));
+                messages.add(new LlmClient.Message("tool", observation(call, result), call.id(), List.of()));
+            }
+        }
+
+        if (answer == null) {
+            answer = "达到最大步数（" + maxSteps + "），未收敛为最终回答";
+        }
+
+        if (memoryBridge != null && session != null) {
+            try {
+                session.addMessage(Session.Message.builder().role("user").content(userText)
+                        .timestamp(Instant.now()).build());
+                session.addMessage(Session.Message.builder().role("assistant").content(answer)
+                        .timestamp(Instant.now()).build());
+                memoryBridge.afterTurn(session);
+            } catch (RuntimeException ignored) {
+                // 记忆写入失败不影响回复
+            }
+        }
+
+        Instant done = Instant.now();
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("answer", answer);
+        output.put("steps", steps + 1);
+        output.put("toolCalls", records.size());
+        output.put("promptTokens", promptTokens);
+        output.put("completionTokens", completionTokens);
+        output.put("totalTokens", promptTokens + completionTokens);
+
+        AgentResult result = AgentResult.builder()
+                .success(true)
+                .message(answer)
+                .output(output)
+                .toolCalls(records)
+                .startedAt(startedAt)
+                .completedAt(done)
+                .durationMs(done.toEpochMilli() - startedAt.toEpochMilli())
+                .build();
+        if (sink != null) {
+            sink.onFinish(result);
+        }
+        return result;
+    }
+
+    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Agent agent, Session session) {
+        long t0 = System.currentTimeMillis();
+        Optional<Tool> tool = registry.get(call.name());
+        if (tool.isEmpty()) {
+            return ToolResult.builder()
+                    .invocationId(call.id())
+                    .success(false)
+                    .errorMessage("tool not found: " + call.name())
+                    .durationMs(0)
+                    .build();
+        }
+        if (tool.get().getResolvedDefinition().isRequiresApproval()) {
+            ApprovalGate gate = approvalGate == null ? ApprovalGate.denyAll() : approvalGate;
+            ApprovalDecision decision = gate.request(ApprovalRequest.of(
+                    agent.getId() == null ? "agent" : agent.getId().toString(),
+                    call.name(), call.arguments(), "工具 " + call.name() + " 需要人工审批")).join();
+            if (decision != ApprovalDecision.APPROVED) {
+                return ToolResult.builder()
+                        .invocationId(call.id())
+                        .success(false)
+                        .errorMessage("approval " + decision + ": " + call.name())
+                        .durationMs(System.currentTimeMillis() - t0)
+                        .build();
+            }
+        }
+        try {
+            ToolInput input = ToolInput.builder()
+                    .invocationId(call.id())
+                    .arguments(call.arguments())
+                    .agentId(agent.getId() == null ? null : agent.getId().toString())
+                    .sessionId(session == null || session.getId() == null ? null : session.getId().toString())
+                    .build();
+            return tool.get().execute(input)
+                    .orTimeout(toolTimeoutMs, TimeUnit.MILLISECONDS)
+                    .join();
+        } catch (RuntimeException e) {
+            return ToolResult.builder()
+                    .invocationId(call.id())
+                    .success(false)
+                    .errorMessage(String.valueOf(e.getMessage()))
+                    .durationMs(System.currentTimeMillis() - t0)
+                    .build();
+        }
+    }
+
+    private AgentResult.ToolCallRecord toRecord(LlmClient.ToolCall call, ToolResult result) {
+        return AgentResult.ToolCallRecord.builder()
+                .toolName(call.name())
+                .arguments(call.arguments())
+                .result(result.getData())
+                .success(result.isSuccess())
+                .errorMessage(result.getErrorMessage())
+                .calledAt(Instant.now())
+                .build();
+    }
+
+    /** 观察结果回灌给模型：成功给数据，失败给错误，便于自我修正。 */
+    private String observation(LlmClient.ToolCall call, ToolResult result) {
+        if (result.isSuccess()) {
+            Object data = result.getData();
+            if (data == null) {
+                return "ok";
+            }
+            if (data instanceof String s) {
+                return s;
+            }
+            try {
+                return MAPPER.writeValueAsString(data);
+            } catch (Exception e) {
+                return String.valueOf(data);
+            }
+        }
+        return "error: " + result.getErrorMessage();
+    }
+
+    private ToolRegistry registry(AgentContext ctx) {
+        if (ctx != null && ctx.getToolRegistry() != null) {
+            return ctx.getToolRegistry();
+        }
+        return new DefaultToolRegistry();
+    }
+
+    private String userText(AgentContext ctx) {
+        if (ctx == null || ctx.getInput() == null) {
+            return "";
+        }
+        Object v = ctx.getInput().getOrDefault("text", ctx.getInput().get("input"));
+        return v == null ? "" : String.valueOf(v);
+    }
+
+    private String systemPrompt(Agent agent, String memoryBlock) {
+        String base = agent.getInstructions() == null ? "" : agent.getInstructions();
+        return memoryBlock == null || memoryBlock.isBlank() ? base : base + "\n\n" + memoryBlock;
+    }
+
+    private AgentResult fail(String message, Instant startedAt, List<AgentResult.ToolCallRecord> records) {
+        Instant done = Instant.now();
+        return AgentResult.builder()
+                .success(false)
+                .message(message)
+                .toolCalls(records)
+                .startedAt(startedAt)
+                .completedAt(done)
+                .durationMs(done.toEpochMilli() - startedAt.toEpochMilli())
+                .build();
+    }
+
+    public void shutdown() {
+        executor.shutdownNow();
+    }
+}

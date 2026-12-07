@@ -1,2 +1,3 @@
 org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
-com.halalive.agentic.capability.ToolAutoRegistration
+com.halalive.agentic.capability.ToolAutoRegistration,\
+com.halalive.agentic.autoconfigure.AgenticAutoConfiguration

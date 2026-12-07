@@ -1,0 +1,174 @@
+/*
+ * Copyright (c) 2026 HalaLive.
+ */
+package com.halalive.agentic.orchestration.toolcall;
+
+import com.halalive.agentic.agent.Agent;
+import com.halalive.agentic.agent.AgentContext;
+import com.halalive.agentic.agent.AgentResult;
+import com.halalive.agentic.capability.DefaultToolRegistry;
+import com.halalive.agentic.capability.Tool;
+import com.halalive.agentic.capability.ToolDefinition;
+import com.halalive.agentic.capability.ToolInput;
+import com.halalive.agentic.capability.ToolRegistry;
+import com.halalive.agentic.capability.ToolResult;
+import com.halalive.agentic.orchestration.AgentEngine;
+import com.halalive.agentic.orchestration.EngineSupport;
+import com.halalive.agentic.session.Session;
+import com.halalive.agentic.session.SessionMemoryBridge;
+import com.halalive.agentic.orchestration.react.LlmClient;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+
+/**
+ * Tool Calling / Function Calling 模式：模型直接给工具调用，执行后一次收口。
+ *
+ * <p>与 ReAct 的区别：</p>
+ * <ul>
+ *   <li>ReAct 是「想—做—看—再想」的循环，步数不定；</li>
+ *   <li>Function Calling 是「一次决定调哪些工具 → 执行 → 汇总」，轮数固定（默认 2）。</li>
+ * </ul>
+ *
+ * <p>适用：意图明确、工具确定的场景（查订单、查库存、查物流），
+ * 比 ReAct 快、便宜、可控。</p>
+ *
+ * @author devon
+ */
+public final class ToolCallEngine implements AgentEngine {
+
+    private final LlmClient llm;
+    private final SessionMemoryBridge memoryBridge;
+    private final int maxRounds;
+    private final double temperature;
+    private final long toolTimeoutMs;
+    private final ExecutorService pool;
+
+    public ToolCallEngine(LlmClient llm) {
+        this(llm, null, 2, 0.0, 15_000);
+    }
+
+    public ToolCallEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxRounds,
+                          double temperature, long toolTimeoutMs) {
+        this.llm = llm;
+        this.memoryBridge = memoryBridge;
+        this.maxRounds = maxRounds <= 0 ? 2 : maxRounds;
+        this.temperature = temperature;
+        this.toolTimeoutMs = toolTimeoutMs <= 0 ? 15_000 : toolTimeoutMs;
+        this.pool = EngineSupport.pool("agent-toolcall", 4);
+    }
+
+    @Override
+    public CompletableFuture<AgentResult> execute(Agent agent, AgentContext ctx) {
+        return CompletableFuture.supplyAsync(() -> run(agent, ctx), pool);
+    }
+
+    private AgentResult run(Agent agent, AgentContext ctx) {
+        Instant startedAt = Instant.now();
+        Session session = ctx == null ? null : ctx.getSession();
+        String userText = EngineSupport.userText(ctx);
+        String memory = EngineSupport.enter(memoryBridge, session, userText);
+
+        String system = agent.getInstructions() == null ? "" : agent.getInstructions();
+        if (!memory.isBlank()) {
+            system = system + "\n\n" + memory;
+        }
+
+        List<LlmClient.Message> messages = new ArrayList<>();
+        messages.add(new LlmClient.Message("system", system));
+        messages.add(new LlmClient.Message("user", userText));
+
+        ToolRegistry registry = ctx != null && ctx.getToolRegistry() != null
+                ? ctx.getToolRegistry() : new DefaultToolRegistry();
+        List<ToolDefinition> tools = registry.listAll().stream().map(Tool::getResolvedDefinition).toList();
+
+        List<AgentResult.ToolCallRecord> records = new ArrayList<>();
+        String answer = null;
+        int rounds = 0;
+        int promptTokens = 0;
+        int completionTokens = 0;
+
+        for (; rounds < maxRounds; rounds++) {
+            LlmClient.ChatResponse resp = llm.complete(
+                    new LlmClient.ChatRequest(agent.getModel(), List.copyOf(messages), tools, temperature));
+            if (resp == null) {
+                break;
+            }
+            promptTokens += resp.promptTokens();
+            completionTokens += resp.completionTokens();
+            if (!resp.hasToolCalls()) {
+                answer = resp.content() == null ? "" : resp.content();
+                break;
+            }
+            messages.add(new LlmClient.Message("assistant", resp.content(), null, resp.toolCalls()));
+            for (LlmClient.ToolCall call : resp.toolCalls()) {
+                ToolResult result = invoke(registry, call, session);
+                records.add(AgentResult.ToolCallRecord.builder()
+                        .toolName(call.name()).arguments(call.arguments()).result(result.getData())
+                        .success(result.isSuccess()).errorMessage(result.getErrorMessage())
+                        .calledAt(Instant.now()).build());
+                messages.add(new LlmClient.Message("tool", observation(result), call.id(), List.of()));
+            }
+        }
+
+        if (answer == null) {
+            answer = "工具调用达到轮数上限（" + maxRounds + "）";
+        }
+        EngineSupport.exit(memoryBridge, session, userText, answer);
+
+        Instant done = Instant.now();
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("answer", answer);
+        output.put("rounds", rounds + 1);
+        output.put("toolCalls", records.size());
+        output.put("promptTokens", promptTokens);
+        output.put("completionTokens", completionTokens);
+        output.put("totalTokens", promptTokens + completionTokens);
+        return AgentResult.builder()
+                .success(true)
+                .message(answer)
+                .output(output)
+                .toolCalls(records)
+                .startedAt(startedAt)
+                .completedAt(done)
+                .durationMs(done.toEpochMilli() - startedAt.toEpochMilli())
+                .build();
+    }
+
+    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Session session) {
+        Optional<Tool> tool = registry.get(call.name());
+        if (tool.isEmpty()) {
+            return ToolResult.builder().invocationId(call.id()).success(false)
+                    .errorMessage("tool not found: " + call.name()).build();
+        }
+        try {
+            return tool.get().execute(ToolInput.builder()
+                            .invocationId(call.id())
+                            .arguments(call.arguments())
+                            .sessionId(session == null || session.getId() == null ? null : session.getId().toString())
+                            .build())
+                    .orTimeout(toolTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .join();
+        } catch (RuntimeException e) {
+            return ToolResult.builder().invocationId(call.id()).success(false)
+                    .errorMessage(String.valueOf(e.getMessage())).build();
+        }
+    }
+
+    private String observation(ToolResult r) {
+        if (!r.isSuccess()) {
+            return "error: " + r.getErrorMessage();
+        }
+        return r.getData() == null ? "ok" : String.valueOf(r.getData());
+    }
+
+    public void shutdown() {
+        pool.shutdownNow();
+    }
+}

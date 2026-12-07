@@ -1,0 +1,166 @@
+/*
+ * Copyright (c) 2026 HalaLive.
+ */
+package com.halalive.agentic.blueprint;
+
+import com.halalive.agentic.agent.Agent;
+import com.halalive.agentic.agent.AgentBuilder;
+import com.halalive.agentic.agent.AgentContext;
+import com.halalive.agentic.agent.AgentResult;
+import com.halalive.agentic.capability.DefaultToolRegistry;
+import com.halalive.agentic.capability.ToolRegistry;
+import com.halalive.agentic.memory.runtime.MemoryModules;
+import com.halalive.agentic.memory.runtime.MemoryProfile;
+import com.halalive.agentic.observe.ExecutionMetrics;
+import com.halalive.agentic.observe.MeteredEngine;
+import com.halalive.agentic.observe.MetricsSink;
+import com.halalive.agentic.orchestration.AgentEngine;
+import com.halalive.agentic.orchestration.react.AgentStreamSink;
+import com.halalive.agentic.orchestration.react.StreamingAgentEngine;
+import com.halalive.agentic.orchestration.react.LlmClient;
+import com.halalive.agentic.session.Session;
+
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * 组装好的业务智能体：蓝图 + 模型 = 可直接对话。
+ *
+ * <p>它把三件事粘起来，业务不用关心中间细节：</p>
+ * <ol>
+ *   <li>记忆：按 space / tenant 建 MemoryModules（含规则种子、outbox、定时落库）</li>
+ *   <li>执行：按 mode 由 {@link EngineFactory} 造对应引擎</li>
+ *   <li>工具：把蓝图里的工具注册进 ToolRegistry，交给引擎</li>
+ * </ol>
+ *
+ * <pre>
+ * BusinessAgent agent = new BusinessAgent(blueprint, llmClient);
+ * AgentResult r = agent.chat(session, "客户问 MOQ 是多少");
+ * </pre>
+ *
+ * @author devon
+ */
+public final class BusinessAgent implements AutoCloseable {
+
+    private final AgentBlueprint blueprint;
+    private final ToolRegistry registry;
+    private final MemoryModules modules;
+    private final Agent agent;
+    private final AgentEngine engine;
+    private final ExecutionMetrics metrics;
+
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm) {
+        this(blueprint, llm, null, null);
+    }
+
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules) {
+        this(blueprint, llm, modules, null);
+    }
+
+    /**
+     * @param modules 复用已有记忆模块；null 则按蓝图新建（内存实现，生产替换）
+     * @param sink    指标出口；null 则用内存实现（可在 chat 后读 agent.metrics()）
+     */
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules, MetricsSink sink) {
+        this.blueprint = blueprint;
+        this.registry = new DefaultToolRegistry();
+        blueprint.tools().forEach(registry::register);
+
+        this.modules = modules == null
+                ? MemoryModules.inMemory(MemoryProfile.of(blueprint.space(), blueprint.tenantId(),
+                blueprint.options().promptCharBudget()))
+                : modules;
+
+        this.agent = AgentBuilder.builder()
+                .model(blueprint.model())
+                .instructions(blueprint.instructions())
+                .toolRegistry(registry)
+                .memoryStrategy(new com.halalive.agentic.session.MemorySessionStrategy())
+                .build();
+
+        this.metrics = new ExecutionMetrics(sink);
+        this.engine = new MeteredEngine(
+                EngineFactory.create(blueprint.mode(), llm, blueprint.model(),
+                        this.modules.bridge(), blueprint.options()),
+                metrics, blueprint.id(), blueprint.mode().name());
+    }
+
+    /** 同步对话（内部仍是异步引擎，这里只是 join）。 */
+    public AgentResult chat(Session session, String text) {
+        return chatAsync(session, text).join();
+    }
+
+    public CompletableFuture<AgentResult> chatAsync(Session session, String text) {
+        return engine.execute(agent, AgentContext.builder()
+                .input(Map.of("text", text == null ? "" : text))
+                .session(session)
+                .toolRegistry(registry)
+                .build());
+    }
+
+    /**
+     * 流式对话：引擎支持流式就逐字推；不支持（Plan/Reflection 等）则整段完成后推一次。
+     */
+    public CompletableFuture<AgentResult> chatStream(Session session, String text, AgentStreamSink sink) {
+        AgentContext ctx = AgentContext.builder()
+                .input(Map.of("text", text == null ? "" : text))
+                .session(session)
+                .toolRegistry(registry)
+                .build();
+        AgentEngine target = engine instanceof MeteredEngine metered ? metered.delegate() : engine;
+        if (target instanceof StreamingAgentEngine streaming) {
+            return streaming.executeStream(agent, ctx, sink);
+        }
+        return engine.execute(agent, ctx).thenApply(result -> {
+            if (sink != null) {
+                if (result.getMessage() != null && !result.getMessage().isEmpty()) {
+                    sink.onToken(result.getMessage());
+                }
+                sink.onFinish(result);
+            }
+            return result;
+        });
+    }
+
+    public AgentBlueprint blueprint() {
+        return blueprint;
+    }
+
+    public Agent agent() {
+        return agent;
+    }
+
+    public AgentEngine engine() {
+        return engine;
+    }
+
+    public ToolRegistry tools() {
+        return registry;
+    }
+
+    public MemoryModules memory() {
+        return modules;
+    }
+
+    /** 指标门面：chat 后可直接读 run_ms / steps 等采样。 */
+    public ExecutionMetrics metrics() {
+        return metrics;
+    }
+
+    @Override
+    public void close() {
+        modules.close();
+        AgentEngine target = engine instanceof MeteredEngine metered ? metered.delegate() : engine;
+        if (target instanceof com.halalive.agentic.orchestration.react.ReActEngine react) {
+            react.shutdown();
+        } else if (target instanceof com.halalive.agentic.orchestration.toolcall.ToolCallEngine tc) {
+            tc.shutdown();
+        } else if (target instanceof com.halalive.agentic.orchestration.plan.PlanExecuteEngine plan) {
+            plan.shutdown();
+        } else if (target instanceof com.halalive.agentic.orchestration.reflection.ReflectionEngine refl) {
+            refl.shutdown();
+        } else if (target instanceof com.halalive.agentic.orchestration.selfconsistency.SelfConsistencyEngine sc) {
+            sc.shutdown();
+        }
+    }
+}
