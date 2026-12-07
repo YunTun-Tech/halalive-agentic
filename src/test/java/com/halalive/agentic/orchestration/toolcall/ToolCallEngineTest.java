@@ -9,7 +9,7 @@ import com.halalive.agentic.capability.Tool;
 import com.halalive.agentic.capability.ToolDefinition;
 import com.halalive.agentic.capability.ToolInput;
 import com.halalive.agentic.capability.ToolResult;
-import com.halalive.agentic.orchestration.react.LlmClient;
+import com.halalive.agentic.orchestration.llm.LlmClient;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayDeque;

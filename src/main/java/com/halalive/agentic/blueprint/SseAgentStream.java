@@ -5,7 +5,7 @@ package com.halalive.agentic.blueprint;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.agent.AgentResult;
-import com.halalive.agentic.orchestration.react.AgentStreamSink;
+import com.halalive.agentic.orchestration.AgentStreamSink;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

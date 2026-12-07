@@ -5,7 +5,7 @@ package com.halalive.agentic.orchestration.plan;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.halalive.agentic.orchestration.react.LlmClient;
+import com.halalive.agentic.orchestration.llm.LlmClient;
 
 import java.util.ArrayList;
 import java.util.List;

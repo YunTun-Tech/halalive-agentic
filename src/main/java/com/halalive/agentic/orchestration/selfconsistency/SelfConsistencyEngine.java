@@ -8,7 +8,7 @@ import com.halalive.agentic.agent.AgentContext;
 import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.EngineSupport;
-import com.halalive.agentic.orchestration.react.LlmClient;
+import com.halalive.agentic.orchestration.llm.LlmClient;
 import com.halalive.agentic.session.Session;
 import com.halalive.agentic.session.SessionMemoryBridge;
 

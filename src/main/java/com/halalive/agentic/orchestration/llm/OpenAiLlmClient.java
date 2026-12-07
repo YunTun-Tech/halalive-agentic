@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 HalaLive.
  */
-package com.halalive.agentic.orchestration.react;
+package com.halalive.agentic.orchestration.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

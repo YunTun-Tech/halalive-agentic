@@ -4,9 +4,14 @@
 package com.halalive.agentic.orchestration.react;
 
 import com.halalive.agentic.orchestration.AgentEngine;
+import com.halalive.agentic.orchestration.AgentStreamSink;
+import com.halalive.agentic.orchestration.StreamingAgentEngine;
+import com.halalive.agentic.orchestration.llm.LlmClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.agent.Agent;
+import com.halalive.agentic.context.ContextAssembler;
+import com.halalive.agentic.context.ContextBudget;
 import com.halalive.agentic.approval.ApprovalDecision;
 import com.halalive.agentic.approval.ApprovalGate;
 import com.halalive.agentic.approval.ApprovalRequest;
@@ -66,6 +71,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     private final double temperature;
     private final long toolTimeoutMs;
     private final ApprovalGate approvalGate;
+    private final ContextAssembler contextAssembler;
 
     public ReActEngine(LlmClient llm) {
         this(llm, null, 8, 0.2, 30_000, null);
@@ -81,12 +87,19 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
      */
     public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
                        double temperature, long toolTimeoutMs, ApprovalGate approvalGate) {
+        this(llm, memoryBridge, maxSteps, temperature, toolTimeoutMs, approvalGate, ContextBudget.defaults());
+    }
+
+    public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
+                       double temperature, long toolTimeoutMs, ApprovalGate approvalGate,
+                       ContextBudget contextBudget) {
         this.llm = llm;
         this.memoryBridge = memoryBridge;
         this.maxSteps = maxSteps <= 0 ? 8 : maxSteps;
         this.temperature = temperature;
         this.toolTimeoutMs = toolTimeoutMs <= 0 ? 30_000 : toolTimeoutMs;
         this.approvalGate = approvalGate;
+        this.contextAssembler = new ContextAssembler(contextBudget);
         this.executor = Executors.newFixedThreadPool(4, r -> {
             Thread t = new Thread(r, "agent-react-" + System.nanoTime() % 1000);
             t.setDaemon(true);
@@ -119,9 +132,10 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
             }
         }
 
-        List<LlmClient.Message> messages = new ArrayList<>();
-        messages.add(new LlmClient.Message("system", systemPrompt(agent, memoryBlock)));
-        messages.add(new LlmClient.Message("user", userText));
+        // 历史 + 记忆 + 当前输入按预算装配，避免长会话超窗
+        ContextAssembler.Assembled assembled = contextAssembler.assemble(
+                systemPrompt(agent, memoryBlock), history(session), userText);
+        List<LlmClient.Message> messages = new ArrayList<>(assembled.messages());
 
         ToolRegistry registry = registry(ctx);
         List<ToolDefinition> tools = registry.listAll().stream()
@@ -164,7 +178,8 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                     sink.onToolResult(call.name(), result.isSuccess(), result.getData());
                 }
                 records.add(toRecord(call, result));
-                messages.add(new LlmClient.Message("tool", observation(call, result), call.id(), List.of()));
+                messages.add(contextAssembler.clip(
+                        new LlmClient.Message("tool", observation(call, result), call.id(), List.of())));
             }
         }
 
@@ -296,6 +311,21 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         }
         Object v = ctx.getInput().getOrDefault("text", ctx.getInput().get("input"));
         return v == null ? "" : String.valueOf(v);
+    }
+
+    /** Session.history → LlmClient.Message（不含当前轮，当前轮由装配器追加）。 */
+    private List<LlmClient.Message> history(Session session) {
+        if (session == null || session.getHistory() == null) {
+            return List.of();
+        }
+        List<LlmClient.Message> out = new ArrayList<>();
+        for (Session.Message m : session.getHistory()) {
+            if (m.getContent() == null || m.getRole() == null) {
+                continue;
+            }
+            out.add(new LlmClient.Message(m.getRole(), m.getContent()));
+        }
+        return out;
     }
 
     private String systemPrompt(Agent agent, String memoryBlock) {

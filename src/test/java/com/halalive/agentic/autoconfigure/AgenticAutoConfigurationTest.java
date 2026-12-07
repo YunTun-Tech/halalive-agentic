@@ -1,8 +1,8 @@
 package com.halalive.agentic.autoconfigure;
 
 import com.halalive.agentic.blueprint.BlueprintRegistry;
-import com.halalive.agentic.orchestration.react.LlmClient;
-import com.halalive.agentic.orchestration.react.OpenAiLlmClient;
+import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.orchestration.llm.OpenAiLlmClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 

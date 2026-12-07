@@ -4,7 +4,7 @@ import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.observe.InMemoryMetricsSink;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.plan.PlanExecuteEngine;
-import com.halalive.agentic.orchestration.react.LlmClient;
+import com.halalive.agentic.orchestration.llm.LlmClient;
 import com.halalive.agentic.orchestration.react.ReActEngine;
 import com.halalive.agentic.orchestration.reflection.ReflectionEngine;
 import com.halalive.agentic.orchestration.selfconsistency.SelfConsistencyEngine;

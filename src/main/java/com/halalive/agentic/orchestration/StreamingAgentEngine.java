@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 HalaLive.
  */
-package com.halalive.agentic.orchestration.react;
+package com.halalive.agentic.orchestration;
 
 import com.halalive.agentic.agent.Agent;
 import com.halalive.agentic.agent.AgentContext;

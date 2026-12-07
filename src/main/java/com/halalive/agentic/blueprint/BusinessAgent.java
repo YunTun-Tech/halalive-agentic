@@ -14,10 +14,12 @@ import com.halalive.agentic.memory.runtime.MemoryProfile;
 import com.halalive.agentic.observe.ExecutionMetrics;
 import com.halalive.agentic.observe.MeteredEngine;
 import com.halalive.agentic.observe.MetricsSink;
+import com.halalive.agentic.trace.TraceRecorder;
+import com.halalive.agentic.trace.TracingEngine;
 import com.halalive.agentic.orchestration.AgentEngine;
-import com.halalive.agentic.orchestration.react.AgentStreamSink;
-import com.halalive.agentic.orchestration.react.StreamingAgentEngine;
-import com.halalive.agentic.orchestration.react.LlmClient;
+import com.halalive.agentic.orchestration.AgentStreamSink;
+import com.halalive.agentic.orchestration.StreamingAgentEngine;
+import com.halalive.agentic.orchestration.llm.LlmClient;
 import com.halalive.agentic.session.Session;
 
 import java.util.Map;
@@ -50,18 +52,24 @@ public final class BusinessAgent implements AutoCloseable {
     private final ExecutionMetrics metrics;
 
     public BusinessAgent(AgentBlueprint blueprint, LlmClient llm) {
-        this(blueprint, llm, null, null);
+        this(blueprint, llm, null, null, null);
     }
 
     public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules) {
-        this(blueprint, llm, modules, null);
+        this(blueprint, llm, modules, null, null);
+    }
+
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules, MetricsSink sink) {
+        this(blueprint, llm, modules, sink, null);
     }
 
     /**
      * @param modules 复用已有记忆模块；null 则按蓝图新建（内存实现，生产替换）
      * @param sink    指标出口；null 则用内存实现（可在 chat 后读 agent.metrics()）
+     * @param tracer  轨迹出口；null 则不记录（生产建议接 JDBC/日志）
      */
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules, MetricsSink sink) {
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
+                         MetricsSink sink, TraceRecorder tracer) {
         this.blueprint = blueprint;
         this.registry = new DefaultToolRegistry();
         blueprint.tools().forEach(registry::register);
@@ -79,10 +87,13 @@ public final class BusinessAgent implements AutoCloseable {
                 .build();
 
         this.metrics = new ExecutionMetrics(sink);
-        this.engine = new MeteredEngine(
+        com.halalive.agentic.orchestration.AgentEngine core = new MeteredEngine(
                 EngineFactory.create(blueprint.mode(), llm, blueprint.model(),
                         this.modules.bridge(), blueprint.options()),
                 metrics, blueprint.id(), blueprint.mode().name());
+        this.engine = tracer == null
+                ? core
+                : new TracingEngine(core, tracer, blueprint.id(), blueprint.mode().name());
     }
 
     /** 同步对话（内部仍是异步引擎，这里只是 join）。 */
@@ -107,7 +118,11 @@ public final class BusinessAgent implements AutoCloseable {
                 .session(session)
                 .toolRegistry(registry)
                 .build();
-        AgentEngine target = engine instanceof MeteredEngine metered ? metered.delegate() : engine;
+        AgentEngine target = engine instanceof com.halalive.agentic.trace.TracingEngine tracing
+                ? tracing.delegate() : engine;
+        if (target instanceof MeteredEngine metered) {
+            target = metered.delegate();
+        }
         if (target instanceof StreamingAgentEngine streaming) {
             return streaming.executeStream(agent, ctx, sink);
         }
@@ -150,7 +165,11 @@ public final class BusinessAgent implements AutoCloseable {
     @Override
     public void close() {
         modules.close();
-        AgentEngine target = engine instanceof MeteredEngine metered ? metered.delegate() : engine;
+        AgentEngine target = engine instanceof com.halalive.agentic.trace.TracingEngine tracing
+                ? tracing.delegate() : engine;
+        if (target instanceof MeteredEngine metered) {
+            target = metered.delegate();
+        }
         if (target instanceof com.halalive.agentic.orchestration.react.ReActEngine react) {
             react.shutdown();
         } else if (target instanceof com.halalive.agentic.orchestration.toolcall.ToolCallEngine tc) {
