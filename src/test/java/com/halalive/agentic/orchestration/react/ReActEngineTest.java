@@ -64,6 +64,22 @@ class ReActEngineTest {
     }
 
     @Test
+    void llmFailurePropagates() {
+        LlmClient boom = request -> {
+            throw new IllegalStateException("boom");
+        };
+        ReActEngine engine = new ReActEngine(boom);
+        Agent agent = AgentBuilder.builder().model("m").instructions("i").build();
+
+        RuntimeException e = org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+                () -> engine.execute(agent, AgentContext.builder()
+                        .input(Map.of("text", "hi")).toolRegistry(registry()).build()).join());
+        assertTrue(String.valueOf(e.getCause() == null ? e.getMessage() : e.getCause().getMessage())
+                .contains("boom"), "异常必须原样抛给上层，不能被吞成\"最大步数\"");
+        engine.shutdown();
+    }
+
+    @Test
     void stopsAtMaxStepsInsteadOfLoopingForever() {
         LlmClient alwaysTool = request -> new LlmClient.ChatResponse("", List.of(
                 new LlmClient.ToolCall("c", "echo", Map.of("text", "x"))), 0, 0);

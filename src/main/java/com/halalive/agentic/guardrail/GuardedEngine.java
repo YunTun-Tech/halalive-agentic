@@ -7,6 +7,8 @@ import com.halalive.agentic.agent.Agent;
 import com.halalive.agentic.agent.AgentContext;
 import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.orchestration.AgentEngine;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.Map;
@@ -21,6 +23,8 @@ import java.util.concurrent.CompletableFuture;
  * @author devon
  */
 public final class GuardedEngine implements AgentEngine {
+
+    private static final Logger log = LoggerFactory.getLogger(GuardedEngine.class);
 
     private final AgentEngine delegate;
     private final Guardrail inputGuard;
@@ -37,7 +41,12 @@ public final class GuardedEngine implements AgentEngine {
         String text = text(ctx);
         Guardrail.Decision in = inputGuard.check(Guardrail.Stage.INPUT, text);
         if (in.verdict() == Guardrail.Verdict.BLOCK) {
+            log.warn("[CS-CHAIN] hop=GUARD stage=IN verdict=BLOCK reason={}", in.reason());
             return CompletableFuture.completedFuture(blocked("输入被拦截：" + in.reason()));
+        }
+        if (in.verdict() == Guardrail.Verdict.REWRITE) {
+            log.info("[CS-CHAIN] hop=GUARD stage=IN verdict=REWRITE reason={} charsBefore={} charsAfter={}",
+                    in.reason(), text.length(), in.text() == null ? 0 : in.text().length());
         }
         String effective = in.verdict() == Guardrail.Verdict.REWRITE && in.text() != null ? in.text() : text;
 
@@ -53,9 +62,12 @@ public final class GuardedEngine implements AgentEngine {
             String answer = result.getMessage() == null ? "" : result.getMessage();
             Guardrail.Decision out = outputGuard.check(Guardrail.Stage.OUTPUT, answer);
             if (out.verdict() == Guardrail.Verdict.BLOCK) {
+                log.warn("[CS-CHAIN] hop=GUARD stage=OUT verdict=BLOCK reason={}", out.reason());
                 return blocked("输出被拦截：" + out.reason());
             }
             if (out.verdict() == Guardrail.Verdict.REWRITE && out.text() != null) {
+                log.info("[CS-CHAIN] hop=GUARD stage=OUT verdict=REWRITE reason={} charsBefore={} charsAfter={}",
+                        out.reason(), answer.length(), out.text().length());
                 result.setMessage(out.text());
             }
             return result;

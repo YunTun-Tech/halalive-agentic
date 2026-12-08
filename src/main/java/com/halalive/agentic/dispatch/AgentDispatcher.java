@@ -104,7 +104,10 @@ public class AgentDispatcher {
                     .extensions(ext)
                     .build();
             long started = System.currentTimeMillis();
-            AgentResult result = agent.agent().execute(ctx).join();
+            // 必须走 BusinessAgent 装配好的引擎（ReAct/ToolCall/…），
+            // 直接调 agent.agent().execute() 会命中 DefaultAgent「no execution engine」短路，
+            // 表现为毫秒级 success=true 但模型一次都没调。
+            AgentResult result = agent.engine().execute(agent.agent(), ctx).join();
             long ms = System.currentTimeMillis() - started;
             if (result != null && !result.isSuccess()) {
                 log.warn(LOG_TAG + " executed with failure: type={} task={} ms={} msg={}",

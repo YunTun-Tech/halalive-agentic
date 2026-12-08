@@ -6,6 +6,8 @@ package com.halalive.agentic.orchestration.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.capability.ToolDefinition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -37,6 +39,7 @@ import java.util.TreeMap;
  */
 public final class OpenAiLlmClient implements LlmClient {
 
+    private static final Logger log = LoggerFactory.getLogger(OpenAiLlmClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final String endpoint;
@@ -64,13 +67,29 @@ public final class OpenAiLlmClient implements LlmClient {
     public ChatResponse complete(ChatRequest request) {
         RuntimeException last = null;
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            long t0 = System.currentTimeMillis();
+            log.info("[CS-CHAIN] hop=LLM-REQ model={} msgs={} tools={} temp={} attempt={} endpointHost={}",
+                    request.model(),
+                    request.messages() == null ? 0 : request.messages().size(),
+                    request.tools() == null ? 0 : request.tools().size(),
+                    request.temperature(), attempt, hostOf(endpoint));
             try {
-                return call(request);
+                ChatResponse r = call(request);
+                log.info("[CS-CHAIN] hop=LLM-RESP attempt={} httpMs={} promptTokens={} completionTokens={} contentChars={} toolCalls={}",
+                        attempt, System.currentTimeMillis() - t0, r.promptTokens(), r.completionTokens(),
+                        r.content() == null ? 0 : r.content().length(),
+                        r.toolCalls() == null ? 0 : r.toolCalls().size());
+                return r;
             } catch (RetryableException e) {
                 last = e;
-                sleep(200L * (attempt + 1));
+                long backoff = 200L * (attempt + 1);
+                log.warn("[CS-CHAIN] hop=LLM-RETRY attempt={} backoffMs={} err={}",
+                        attempt, backoff, clip(e.getMessage(), 300));
+                sleep(backoff);
             }
         }
+        log.error("[CS-CHAIN] hop=LLM-ERR attempts={} err={}", maxRetries + 1,
+                last == null ? "llm call failed" : clip(last.getMessage(), 300));
         throw last == null ? new IllegalStateException("llm call failed") : last;
     }
 
@@ -183,20 +202,24 @@ public final class OpenAiLlmClient implements LlmClient {
             }
             HttpResponse<String> resp = client.send(rb.build(), HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() == 429 || resp.statusCode() >= 500) {
+                log.error("[CS-CHAIN] hop=LLM-HTTP status={} body={}", resp.statusCode(), clip(resp.body(), 300));
                 throw new RetryableException("llm http " + resp.statusCode() + ": " + resp.body());
             }
             if (resp.statusCode() / 100 != 2) {
+                log.error("[CS-CHAIN] hop=LLM-HTTP status={} body={}", resp.statusCode(), clip(resp.body(), 300));
                 throw new IllegalStateException("llm http " + resp.statusCode() + ": " + resp.body());
             }
             return parse(resp.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            log.error("[CS-CHAIN] hop=LLM-ERR reason=interrupted endpointHost={}", hostOf(endpoint));
             throw new IllegalStateException("llm interrupted", e);
         } catch (RetryableException e) {
             throw e;
         } catch (IllegalStateException e) {
             throw e;   // 4xx 等业务错误保留原始信息，便于上层判断
         } catch (Exception e) {
+            log.error("[CS-CHAIN] hop=LLM-ERR endpointHost={} err={}", hostOf(endpoint), e.toString(), e);
             throw new IllegalStateException("llm call failed: " + endpoint, e);
         }
     }
@@ -384,6 +407,23 @@ public final class OpenAiLlmClient implements LlmClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** 只打主机名：endpoint 可能带路径与查询串，日志里不需要。 */
+    private static String hostOf(String endpoint) {
+        try {
+            String h = URI.create(endpoint).getHost();
+            return h == null ? "?" : h;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private static String clip(String s, int n) {
+        if (s == null) {
+            return "-";
+        }
+        return s.length() <= n ? s : s.substring(0, n) + "…";
     }
 
     /** 可重试错误（429/5xx/网络）。 */

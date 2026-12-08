@@ -25,6 +25,8 @@ import com.halalive.agentic.capability.ToolRegistry;
 import com.halalive.agentic.capability.ToolResult;
 import com.halalive.agentic.session.Session;
 import com.halalive.agentic.session.SessionMemoryBridge;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -62,6 +64,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
 
+    private static final Logger log = LoggerFactory.getLogger(ReActEngine.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final LlmClient llm;
@@ -119,6 +122,20 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     }
 
     private AgentResult run(Agent agent, AgentContext ctx, AgentStreamSink sink) {
+        try {
+            return runInner(agent, ctx, sink);
+        } catch (RuntimeException e) {
+            log.error("[CS-CHAIN] hop=REACT-ERR sid={} err={}", sidOf(ctx), e.toString(), e);
+            throw e;
+        }
+    }
+
+    private static String sidOf(AgentContext ctx) {
+        Session s = ctx == null ? null : ctx.getSession();
+        return s == null || s.getId() == null ? "-" : String.valueOf(s.getId());
+    }
+
+    private AgentResult runInner(Agent agent, AgentContext ctx, AgentStreamSink sink) {
         Instant startedAt = Instant.now();
         Session session = ctx == null ? null : ctx.getSession();
         String userText = userText(ctx);
@@ -142,6 +159,9 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                 .map(Tool::getResolvedDefinition)
                 .toList();
 
+        log.info("[CS-CHAIN] hop=REACT-START sid={} textChars={} historyMsgs={} maxSteps={} tools={} toolTimeoutMs={}",
+                sidOf(ctx), userText.length(), history(session).size(), maxSteps, tools.size(), toolTimeoutMs);
+
         List<AgentResult.ToolCallRecord> records = new ArrayList<>();
         String answer = null;
         int steps = 0;
@@ -151,6 +171,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         for (; steps < maxSteps; steps++) {
             LlmClient.ChatRequest request = new LlmClient.ChatRequest(
                     agent.getModel(), List.copyOf(messages), tools, temperature);
+            long llmStart = System.currentTimeMillis();
             LlmClient.ChatResponse resp = sink == null
                     ? llm.complete(request)
                     : llm.completeStream(request, new LlmClient.StreamListener() {
@@ -159,9 +180,16 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                             sink.onToken(token);
                         }
                     });
+            long llmMs = System.currentTimeMillis() - llmStart;
             if (resp == null) {
+                log.error("[CS-CHAIN] hop=REACT-ERR sid={} reason=模型无响应 step={} llmMs={}",
+                        sidOf(ctx), steps + 1, llmMs);
                 return fail("模型无响应", startedAt, records);
             }
+            log.info("[CS-CHAIN] hop=LLM-RESP step={} sid={} llmMs={} promptTokens={} completionTokens={} contentChars={} toolCalls={}",
+                    steps + 1, sidOf(ctx), llmMs, resp.promptTokens(), resp.completionTokens(),
+                    resp.content() == null ? 0 : resp.content().length(),
+                    resp.toolCalls() == null ? 0 : resp.toolCalls().size());
             promptTokens += resp.promptTokens();
             completionTokens += resp.completionTokens();
             if (!resp.hasToolCalls()) {
@@ -222,6 +250,10 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         output.put("completionTokens", completionTokens);
         output.put("totalTokens", promptTokens + completionTokens);
 
+        log.info("[CS-CHAIN] hop=REACT-END sid={} steps={} toolCalls={} tokens={} answerChars={} totalMs={}",
+                sidOf(ctx), steps + 1, records.size(), promptTokens + completionTokens,
+                answer.length(), done.toEpochMilli() - startedAt.toEpochMilli());
+
         AgentResult result = AgentResult.builder()
                 .success(true)
                 .message(answer)
@@ -239,6 +271,18 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
 
     private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Agent agent, Session session) {
         long t0 = System.currentTimeMillis();
+        String sid = session == null || session.getId() == null ? "-" : String.valueOf(session.getId());
+        log.info("[CS-CHAIN] hop=TOOL-START sid={} tool={} argsChars={}",
+                sid, call.name(), String.valueOf(call.arguments()).length());
+        ToolResult result = invokeInner(registry, call, agent, session, t0);
+        log.info("[CS-CHAIN] hop=TOOL-END sid={} tool={} ok={} ms={} err={}",
+                sid, call.name(), result.isSuccess(), System.currentTimeMillis() - t0,
+                result.getErrorMessage());
+        return result;
+    }
+
+    private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Agent agent,
+                                   Session session, long t0) {
         Optional<Tool> tool = registry.get(call.name());
         if (tool.isEmpty()) {
             return ToolResult.builder()
