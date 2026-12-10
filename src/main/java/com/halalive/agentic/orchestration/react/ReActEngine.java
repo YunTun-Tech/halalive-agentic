@@ -17,6 +17,7 @@ import com.halalive.agentic.approval.ApprovalGate;
 import com.halalive.agentic.approval.ApprovalRequest;
 import com.halalive.agentic.agent.AgentContext;
 import com.halalive.agentic.agent.AgentResult;
+import com.halalive.agentic.context.AgentBizContext;
 import com.halalive.agentic.capability.DefaultToolRegistry;
 import com.halalive.agentic.capability.Tool;
 import com.halalive.agentic.capability.ToolDefinition;
@@ -122,11 +123,14 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     }
 
     private AgentResult run(Agent agent, AgentContext ctx, AgentStreamSink sink) {
+        AgentBizContext.fromExtensions(ctx);
         try {
             return runInner(agent, ctx, sink);
         } catch (RuntimeException e) {
             log.error("[CS-CHAIN] hop=REACT-ERR sid={} err={}", sidOf(ctx), e.toString(), e);
             throw e;
+        } finally {
+            AgentBizContext.clear();
         }
     }
 

@@ -152,10 +152,12 @@ PageReader {
         catch (Exception e) {
             throw new IllegalStateException("\u8bf7\u6c42\u4f53\u5e8f\u5217\u5316\u5931\u8d25: " + e.getMessage(), e);
         }
+        log.debug("[DEEPSEEK-SEARCH] request {} {}: {}", new Object[]{path, this.baseUrl + path, json});
         int attempt = 0;
         while (true) {
             try {
                 String raw = (String)this.rest.postForObject(this.baseUrl + path, (Object)new HttpEntity((Object)json, (MultiValueMap)this.headers()), String.class, new Object[0]);
+                log.debug("[DEEPSEEK-SEARCH] response {} ({} bytes): {}", new Object[]{path, raw == null ? 0 : raw.length(), raw == null ? "" : (raw.length() > 4000 ? raw.substring(0, 4000) + "..." : raw)});
                 return (Map)this.objectMapper.readValue(raw, (TypeReference)new TypeReference<Map<String, Object>>(){});
             }
             catch (HttpStatusCodeException e) {

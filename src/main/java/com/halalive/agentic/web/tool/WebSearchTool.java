@@ -93,7 +93,7 @@ implements Tool {
                 if (rows.isEmpty()) {
                     out.put("note", "\u6ca1\u6709\u641c\u7d22\u7ed3\u679c\u3002\u6362\u4e2a\u8bf4\u6cd5\uff0c\u6216\u53bb\u6389 site:/after: \u8fd9\u7c7b\u9650\u5236\u518d\u8bd5\u4e00\u6b21\u3002");
                 }
-                log.info("[TOOL-WEB-SEARCH] query='{}' results={}", (Object)query, (Object)rows.size());
+                log.debug("[TOOL-WEB-SEARCH] query='{}' results={}", (Object)query, (Object)rows.size());
                 return ToolResult.builder().invocationId(input.getInvocationId()).success(true).data(out).build();
             }
             catch (WebSearchException e) {

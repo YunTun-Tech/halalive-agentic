@@ -92,7 +92,7 @@ implements Tool {
                 }
                 PAGE_CACHE.put(url, new LinkedHashMap(out));
                 URL_FETCHED_AT.put(url, System.currentTimeMillis());
-                log.info("[TOOL-WEB-FETCH] url={} chars={}", (Object)url, (Object)content.length());
+                log.debug("[TOOL-WEB-FETCH] url={} chars={}", (Object)url, (Object)content.length());
                 return WebFetchTool.ok(input, out);
             }
             catch (WebSearchException e) {

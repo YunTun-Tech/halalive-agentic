@@ -113,10 +113,20 @@ public final class BusinessAgent implements AutoCloseable {
      * 流式对话：引擎支持流式就逐字推；不支持（Plan/Reflection 等）则整段完成后推一次。
      */
     public CompletableFuture<AgentResult> chatStream(Session session, String text, AgentStreamSink sink) {
+        return chatStream(session, text, sink, null);
+    }
+
+    /**
+     * 流式对话，带扩展上下文（如 bizModule/bizRef 计量归属）。扩展会放进 {@link AgentContext#getExtensions()}，
+     * 引擎在工作线程上据此设置计量上下文。
+     */
+    public CompletableFuture<AgentResult> chatStream(Session session, String text, AgentStreamSink sink,
+                                                     Map<String, Object> extensions) {
         AgentContext ctx = AgentContext.builder()
                 .input(Map.of("text", text == null ? "" : text))
                 .session(session)
                 .toolRegistry(registry)
+                .extensions(extensions)
                 .build();
         AgentEngine target = engine instanceof com.halalive.agentic.trace.TracingEngine tracing
                 ? tracing.delegate() : engine;

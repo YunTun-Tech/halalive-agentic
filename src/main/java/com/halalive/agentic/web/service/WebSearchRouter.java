@@ -30,12 +30,12 @@ public class WebSearchRouter {
     @Generated
     private static final Logger log = LoggerFactory.getLogger(WebSearchRouter.class);
     public static final String PROVIDER_DB = "search.provider";
-    public static final String DEFAULT_ORDER = "serper,googlecse,deepseek";
+    public static final String DEFAULT_ORDER = "deepseek,serper,googlecse";
     private final Map<String, WebSearchProvider> providers = new LinkedHashMap<String, WebSearchProvider>();
     private final SecretSource secretSource;
     private final String configuredProvider;
 
-    public WebSearchRouter(List<WebSearchProvider> all, SecretSource secretSource, @Value(value="${agentic.search.provider:}") String configuredProvider, @Value(value="${agentic.web.search.order:serper,googlecse,deepseek}") String order) {
+    public WebSearchRouter(List<WebSearchProvider> all, SecretSource secretSource, @Value(value="${agentic.search.provider:}") String configuredProvider, @Value(value="${agentic.web.search.order:deepseek,serper,googlecse}") String order) {
         for (String name : order.split(",")) {
             String n = name.trim();
             if (n.isEmpty()) continue;
