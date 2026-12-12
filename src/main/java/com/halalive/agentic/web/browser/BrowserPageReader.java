@@ -2,6 +2,7 @@ package com.halalive.agentic.web.browser;
 
 import com.halalive.agentic.web.api.PageReader;
 import com.halalive.agentic.web.api.WebSearchException;
+import com.halalive.agentic.web.service.FetchStats;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.PageLoadStrategy;
 import org.openqa.selenium.WebDriver;
@@ -71,12 +72,16 @@ public class BrowserPageReader implements PageReader {
     @Override
     public Map<String, Object> read(String url) {
         if (!enabled) {
+            log.warn("[FETCH-BROWSER] 未启用（agentic.browser.enabled=false），跳过 url={}", url);
             throw new WebSearchException(0, "浏览器抓取未启用", false);
         }
         if (isPrivateHost(url)) {
+            log.warn("[FETCH-BROWSER] 拒绝抓取内网/保留地址：{}", url);
             throw new WebSearchException(0, "拒绝抓取内网/保留地址：" + url, false);
         }
         ChromeDriver driver = null;
+        long start = System.currentTimeMillis();
+        log.debug("[FETCH-BROWSER] 开始兜底抓取 url={}（headless={}）", url, headless);
         try {
             driver = newDriver();
             driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(loadTimeoutSeconds));
@@ -89,13 +94,22 @@ public class BrowserPageReader implements PageReader {
                     Thread.currentThread().interrupt();
                 }
             }
+            String title = safeTitle(driver);
+            String content = safeInnerText(driver);
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("title", safeTitle(driver));
-            out.put("content", safeInnerText(driver));
+            out.put("title", title);
+            out.put("content", content);
+            boolean emptyContent = content == null || content.isEmpty();
+            FetchStats.record(FetchStats.BROWSER, !emptyContent, emptyContent, System.currentTimeMillis() - start);
+            log.debug("[FETCH-BROWSER] 成功 url={} title={} chars={} 耗时={}ms", url, title, content.length(), System.currentTimeMillis() - start);
             return out;
         } catch (WebSearchException e) {
+            FetchStats.record(FetchStats.BROWSER, false, false, System.currentTimeMillis() - start);
+            log.warn("[FETCH-BROWSER] 失败 url={} WebSearchException={} 耗时={}ms", url, e.toString(), System.currentTimeMillis() - start);
             throw e;
         } catch (Exception e) {
+            FetchStats.record(FetchStats.BROWSER, false, false, System.currentTimeMillis() - start);
+            log.warn("[FETCH-BROWSER] 失败 url={} {} 耗时={}ms", url, e.toString(), System.currentTimeMillis() - start);
             throw new WebSearchException(0, "浏览器抓取失败：" + e.getMessage(), false);
         } finally {
             if (driver != null) {

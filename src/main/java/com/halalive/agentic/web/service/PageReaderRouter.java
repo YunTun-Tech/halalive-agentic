@@ -84,6 +84,7 @@ implements PageReader {
                 Map<String, Object> res = r.read(url);
                 String content = res == null ? null : String.valueOf(res.get("content"));
                 if (content != null && !content.trim().isEmpty()) {
+                    log.debug("[FETCH-ROUTER] {} hit url={} chars={}", nameOf(r), url, content.trim().length());
                     return res;
                 }
                 // 空正文（反爬/JS 渲染页常见）：记下结果，继续试下一个 reader（浏览器兜底）

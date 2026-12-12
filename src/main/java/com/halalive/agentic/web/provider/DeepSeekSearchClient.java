@@ -26,6 +26,7 @@ import com.halalive.agentic.web.api.SecretSource;
 import com.halalive.agentic.web.api.WebSearchException;
 import com.halalive.agentic.web.api.WebSearchProvider;
 import com.halalive.agentic.web.service.DeepSeekRateLimiter;
+import com.halalive.agentic.web.service.FetchStats;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -127,13 +128,22 @@ PageReader {
     public Map<String, Object> fetch(String url) {
         this.requireKey();
         this.limiter.acquireFetch(url);
-        LinkedHashMap<String, Object> body = new LinkedHashMap<String, Object>();
-        body.put("url", url);
-        Map<String, Object> resp = this.post("/v1/tools/fetch", body);
-        LinkedHashMap<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("title", resp.getOrDefault("title", ""));
-        out.put("content", resp.getOrDefault("content", ""));
-        return out;
+        long start = System.currentTimeMillis();
+        try {
+            LinkedHashMap<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("url", url);
+            Map<String, Object> resp = this.post("/v1/tools/fetch", body);
+            Object c = resp.getOrDefault("content", "");
+            boolean empty = c == null || String.valueOf(c).isBlank();
+            FetchStats.record(FetchStats.DEEPSEEK_FETCH, !empty, empty, System.currentTimeMillis() - start);
+            LinkedHashMap<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("title", resp.getOrDefault("title", ""));
+            out.put("content", resp.getOrDefault("content", ""));
+            return out;
+        } catch (RuntimeException e) {
+            FetchStats.record(FetchStats.DEEPSEEK_FETCH, false, false, System.currentTimeMillis() - start);
+            throw e;
+        }
     }
 
     @Override
