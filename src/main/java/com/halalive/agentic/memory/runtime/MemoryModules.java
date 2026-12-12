@@ -23,6 +23,9 @@ import com.halalive.agentic.memory.spi.MemoryGate;
 import com.halalive.agentic.memory.spi.MemoryIndexer;
 import com.halalive.agentic.memory.spi.MemoryStore;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.time.Duration;
 import java.util.List;
 
@@ -44,6 +47,8 @@ import java.util.List;
  * @author devon
  */
 public final class MemoryModules implements AutoCloseable {
+
+    private static final Logger log = LoggerFactory.getLogger(MemoryModules.class);
 
     private final MemoryProfile profile;
     private final MemoryStore store;
@@ -118,6 +123,20 @@ public final class MemoryModules implements AutoCloseable {
         com.halalive.agentic.session.SessionMemoryBridge bridge =
                 new com.halalive.agentic.session.SessionMemoryBridge(
                         manager, extractor, outbox, flusher, profile.promptCharBudget(), skills);
+
+        if (log.isDebugEnabled()) {
+            java.nio.file.Path home = java.nio.file.Path.of(System.getProperty("user.home"));
+            java.nio.file.Path memRoot = profile.markdownRoot() != null
+                    ? profile.markdownRoot()
+                    : home.resolve(".halalive").resolve("memory");
+            java.nio.file.Path skillRoot = profile.skillRoot() != null
+                    ? profile.skillRoot()
+                    : home.resolve(".halalive").resolve("memory").resolve("skills");
+            log.debug("[MEM] assembled space={} tenant={} store={} cache={} markdownRoot={} skillRoot={}",
+                    profile.space(), profile.tenantId(), store.getClass().getSimpleName(),
+                    cache.getClass().getSimpleName(), memRoot.toAbsolutePath().normalize(),
+                    skillRoot.toAbsolutePath().normalize());
+        }
 
         return new MemoryModules(profile, store, cache, manager, outbox, flusher, bridge, semantic);
     }

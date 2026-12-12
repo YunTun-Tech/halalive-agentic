@@ -76,11 +76,27 @@ implements PageReader {
 
     @Override
     public Map<String, Object> read(String url) {
-        PageReader r = this.active();
-        if (r == null) {
-            throw new WebSearchException(0, this.missingHint(), false);
+        WebSearchException last = null;
+        Map<String, Object> lastResult = null;
+        for (PageReader r : this.ordered) {
+            if (!r.ready()) continue;
+            try {
+                Map<String, Object> res = r.read(url);
+                String content = res == null ? null : String.valueOf(res.get("content"));
+                if (content != null && !content.trim().isEmpty()) {
+                    return res;
+                }
+                // 空正文（反爬/JS 渲染页常见）：记下结果，继续试下一个 reader（浏览器兜底）
+                lastResult = res;
+                log.warn("[FETCH-ROUTER] {} empty content url={}, falling through", nameOf(r), url);
+            } catch (WebSearchException e) {
+                last = e;
+                log.warn("[FETCH-ROUTER] {} failed url={}: {}", nameOf(r), url, e.toString());
+            }
         }
-        return r.read(url);
+        if (lastResult != null) return lastResult;
+        if (last != null) throw last;
+        throw new WebSearchException(0, this.missingHint(), false);
     }
 }
 

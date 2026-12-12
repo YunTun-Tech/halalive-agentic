@@ -25,6 +25,9 @@ import com.halalive.agentic.memory.skill.SkillWriter;
 import com.halalive.agentic.memory.persist.ScheduledMemoryFlusher;
 import com.halalive.agentic.memory.runtime.MemoryManager;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -71,6 +74,8 @@ public final class SessionMemoryBridge {
             MemorySemanticType.PREFERENCE, 600,
             MemorySemanticType.EPISODE, 550,
             MemorySemanticType.REFLECTION, 500);
+
+    private static final Logger log = LoggerFactory.getLogger(SessionMemoryBridge.class);
 
     private final MemoryManager manager;
     private volatile ExperienceExtractor extractor;
@@ -129,6 +134,10 @@ public final class SessionMemoryBridge {
         // 走异步接口：DB/Redis 调用落在 memory-io 线程，调用线程只等结果
         MemoryBundle bundle = manager.loadAsync(query).join();
         String block = manager.render(bundle, charBudget);
+        if (log.isDebugEnabled()) {
+            log.debug("[MEM] read space={} scope={} loaded={} blockChars={}",
+                    space(session), scopePath(session).value(), bundle.records().size(), block.length());
+        }
         // 会话的 extensions 可能是不可变 Map（builder 里 Map.of），这里换成可变副本再写
         Map<String, Object> ext = new HashMap<>();
         if (session.getExtensions() != null) {
@@ -149,7 +158,14 @@ public final class SessionMemoryBridge {
      */
     public List<MemoryCandidate> afterTurn(Session session) {
         List<MemoryCandidate> candidates = extractor.extract(space(session), turns(session));
+        if (log.isDebugEnabled()) {
+            log.debug("[MEM] write space={} candidates={}", space(session), candidates.size());
+        }
         for (MemoryCandidate c : candidates) {
+            if (log.isDebugEnabled()) {
+                log.debug("[MEM]   candidate meaning={} key={} lifecycle={}",
+                        c.meaning(), c.key(), lifecycleOf(c.meaning()));
+            }
             MemoryRecord record = toRecord(session, c);
             if (outbox != null) {
                 outbox.enqueue(record);
@@ -166,10 +182,10 @@ public final class SessionMemoryBridge {
      * 收尾：刷出待写记忆；返回本次落库成功的条数（无 flusher 时为 0）。
      */
     public int onSessionEnd(Session session) {
+        int n;
         if (flusher != null) {
-            return flusher.flushNow();
-        }
-        if (outbox != null && !outbox.isEmpty()) {
+            n = flusher.flushNow();
+        } else if (outbox != null && !outbox.isEmpty()) {
             List<MemoryRecord> rest = outbox.drain();
             int ok = 0;
             for (MemoryRecord r : rest) {
@@ -177,9 +193,14 @@ public final class SessionMemoryBridge {
                     ok++;
                 }
             }
-            return ok;
+            n = ok;
+        } else {
+            n = 0;
         }
-        return 0;
+        if (log.isDebugEnabled()) {
+            log.debug("[MEM] flush sessionEnd space={} count={}", space(session), n);
+        }
+        return n;
     }
 
     // ---------------------------------------------------------------- 技能
