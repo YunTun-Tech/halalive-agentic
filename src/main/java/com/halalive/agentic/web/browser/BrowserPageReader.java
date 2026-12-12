@@ -7,7 +7,6 @@ import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.PageLoadStrategy;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
-import org.openqa.selenium.chrome.ChromeDriverService;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +14,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
 import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -122,6 +120,9 @@ public class BrowserPageReader implements PageReader {
     }
 
     private ChromeDriver newDriver() {
+        // 强制关闭 Selenium Manager 联网更新：内网服务器无外网时，让它别尝试联网下载 chromedriver
+        // （否则报 "error decoding response body / code 65"，每次还白等 300s）
+        System.setProperty("SE_OFFLINE", "true");
         ChromeOptions opts = new ChromeOptions();
         if (headless) {
             opts.addArguments("--headless=new");
@@ -134,17 +135,14 @@ public class BrowserPageReader implements PageReader {
         // eager = DOMContentLoaded 即返回，不等图片/广告/第三方脚本，否则很多站点 load 事件永不触发导致 get() 超时
         opts.setPageLoadStrategy(PageLoadStrategy.EAGER);
         if (!executablePath.isEmpty()) {
+            // 极其重要：指定 Chrome 二进制路径，不依赖 google-chrome 命令
             opts.setBinary(executablePath);
         }
-        // driver-path 留空时交给 Selenium Manager 自动下载匹配版本的 chromedriver（Mac/Linux 通用，缓存 ~/.cache/selenium）。
-        // 内网服务器无外网时预置 chromedriver 到磁盘并用 driver-path 显式指定，绕开自动下载。
-        if (driverPath.isEmpty()) {
-            return new ChromeDriver(opts);
+        if (!driverPath.isEmpty()) {
+            // 显式指定 chromedriver 路径（webdriver.chrome.driver 系统属性），配合 SE_OFFLINE 绕开联网下载
+            System.setProperty("webdriver.chrome.driver", driverPath);
         }
-        ChromeDriverService service = new ChromeDriverService.Builder()
-                .usingDriverExecutable(new File(driverPath))
-                .build();
-        return new ChromeDriver(service, opts);
+        return new ChromeDriver(opts);
     }
 
     private static String safeTitle(WebDriver driver) {

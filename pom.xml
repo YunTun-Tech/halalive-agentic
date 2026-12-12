@@ -12,7 +12,7 @@
     </parent>
 
     <artifactId>halalive-agentic</artifactId>
-    <version>0.1.28-RELEASE</version>
+    <version>0.1.30-RELEASE</version>
     <packaging>jar</packaging>
 
     <name>halalive-agentic</name>

@@ -99,7 +99,14 @@ PageReader {
         body.put("count", count == null ? 10 : Math.max(1, Math.min(50, count)));
         body.put("need_content", needContent != null && needContent != false);
         if (oriQuestion != null && !oriQuestion.trim().isEmpty()) {
-            body.put("ori_question", oriQuestion.trim());
+            String oq = oriQuestion.trim();
+            // DeepSeek /v1/tools/search 要求 ori_question 1-128 字符，超长直接 400
+            if (oq.length() > 128) {
+                log.warn("[DEEPSEEK-SEARCH] ori_question truncated {} -> 128 chars: {}", oq.length(),
+                        oq.substring(0, 64));
+                oq = oq.substring(0, 128);
+            }
+            body.put("ori_question", oq);
         }
         Map<String, Object> resp = this.post("/v1/tools/search", body);
         Object results = resp.get("results");
