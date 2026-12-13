@@ -3,6 +3,7 @@
  */
 package com.halalive.agentic.orchestration.react;
 
+import com.halalive.trace.GlobalTracing;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.AgentStreamSink;
 import com.halalive.agentic.orchestration.StreamingAgentEngine;
@@ -113,13 +114,48 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
 
     @Override
     public CompletableFuture<AgentResult> execute(Agent agent, AgentContext ctx) {
-        return CompletableFuture.supplyAsync(() -> run(agent, ctx, null), executor);
+        // 调度线程上的 traceId（客户 ID / requestId）要显式带进 agent-react-* 线程池，
+        // 否则 MDC 是 ThreadLocal，池里一条都带不上，日志无法按业务 ID 串
+        final String parentTrace = GlobalTracing.getTraceId();
+        return CompletableFuture.supplyAsync(() -> runWithTrace(agent, ctx, null, parentTrace), executor);
     }
 
     /** 流式：token 边到边推，工具事件单独回调；返回 Future 在整轮结束完成。 */
     @Override
     public CompletableFuture<AgentResult> executeStream(Agent agent, AgentContext ctx, AgentStreamSink sink) {
-        return CompletableFuture.supplyAsync(() -> run(agent, ctx, sink), executor);
+        final String parentTrace = GlobalTracing.getTraceId();
+        return CompletableFuture.supplyAsync(() -> runWithTrace(agent, ctx, sink, parentTrace), executor);
+    }
+
+    /** 在池线程上建/还原 traceId 上下文：优先父线程 traceId，没有就用 extensions 里的 bizRef。 */
+    private AgentResult runWithTrace(Agent agent, AgentContext ctx, AgentStreamSink sink, String parentTrace) {
+        final String original = GlobalTracing.getTraceId();
+        String wanted = (parentTrace == null || parentTrace.isEmpty()) ? bizRefOf(ctx) : parentTrace;
+        if (wanted != null && !wanted.isEmpty()) {
+            GlobalTracing.setTraceId(wanted);
+        }
+        try {
+            return run(agent, ctx, sink);
+        } finally {
+            if (original == null || original.isEmpty()) {
+                GlobalTracing.remove();
+            } else {
+                GlobalTracing.setTraceId(original);
+            }
+        }
+    }
+
+    private static String bizRefOf(AgentContext ctx) {
+        try {
+            Map<String, Object> ext = ctx == null ? null : ctx.getExtensions();
+            if (ext == null) {
+                return null;
+            }
+            Object ref = ext.get(AgentBizContext.EXT_REF);
+            return ref == null ? null : String.valueOf(ref);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private AgentResult run(Agent agent, AgentContext ctx, AgentStreamSink sink) {

@@ -12,13 +12,19 @@
     </parent>
 
     <artifactId>halalive-agentic</artifactId>
-    <version>0.1.30-RELEASE</version>
+    <version>0.1.31-RELEASE</version>
     <packaging>jar</packaging>
 
     <name>halalive-agentic</name>
     <description>Lightweight Spring-native AI agent framework — Agent, Tool, Session, Middleware, ReAct loop</description>
 
     <dependencies>
+        <!-- 日志串联：引擎在自己的 agent-react-* 线程池上跑，用 GlobalTracing 把 traceId 带过去 -->
+        <dependency>
+            <groupId>com.halalive</groupId>
+            <artifactId>halalive-trace</artifactId>
+        </dependency>
+
         <!-- Spring (compile-only where possible to stay lightweight) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
