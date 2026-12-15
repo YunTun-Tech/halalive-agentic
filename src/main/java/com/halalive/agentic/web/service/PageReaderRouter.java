@@ -43,6 +43,9 @@ implements PageReader {
             if (r2 == this || this.ordered.contains(r2)) continue;
             this.ordered.add(r2);
         }
+        // 全局优先级：任何智能体抓取网页都优先走 DeepSeek 爬取接口（/v1/tools/fetch，URL 作为参数传入），
+        // 只有它不可用/空正文/失败才轮到后面的 reader（如 browser 渲染兜底）。配置顺序不能把 deepseek 挪到后面。
+        this.ordered.sort(java.util.Comparator.comparingInt(r -> "deepseek".equals(nameOf(r)) ? 0 : 1));
         log.info("[FETCH-ROUTER] candidates={} active={}", this.ordered.stream().map(PageReaderRouter::nameOf).toList(), (Object)(this.active() == null ? "none" : PageReaderRouter.nameOf(this.active())));
     }
 

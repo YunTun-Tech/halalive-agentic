@@ -136,32 +136,36 @@ public class WebResearchService {
                 continue;
             }
             --budget;
-            if (inlineText != null && inlineText.length() >= 300) {
-                String body = WebResearchService.trim(inlineText, Math.min(5000, 18000 - stats.contentChars));
-                stats.contentChars = stats.contentChars + (body == null ? 0 : body.length());
-                ++stats.inline;
-                LinkedHashMap<String, Object> r = new LinkedHashMap<String, Object>();
-                r.put("status", "INLINE");
-                r.put("chars", body == null ? 0 : body.length());
-                r.put("content", body);
-                row.put("read", r);
-                continue;
-            }
+            boolean inlineFallback = inlineText != null && inlineText.length() >= 300;
             if (!WebResearchService.safeUrl(url)) {
+                if (inlineFallback) {
+                    WebResearchService.emitInline(row, inlineText, stats);
+                    continue;
+                }
                 row.put("read", WebResearchService.skipped("\u975e\u516c\u5f00 http(s) \u5730\u5740\uff0c\u62d2\u7edd\u6293\u53d6"));
                 ++stats.skipped;
                 continue;
             }
             if (this.pageReader == null || !this.pageReader.ready()) {
+                if (inlineFallback) {
+                    WebResearchService.emitInline(row, inlineText, stats);
+                    continue;
+                }
                 row.put("read", WebResearchService.skipped("\u6293\u53d6\u672a\u914d\u7f6e\uff08\u7f3a deepseek.api-key\uff09\uff0c\u53ea\u80fd\u7528\u6458\u8981"));
                 ++stats.skipped;
                 continue;
             }
+            // 读正文优先走 PageReader（DeepSeek 爬取接口 /v1/tools/fetch，待爬取 URL 作为参数传入），
+            // 搜索接口自带的 need_content 正文只在抓取不可用/空正文/失败时兜底。
             try {
                 String body;
                 Map<String, Object> page = this.pageReader.read(url);
                 String string = body = page == null || page.get("content") == null ? "" : String.valueOf(page.get("content"));
                 if (body.isBlank()) {
+                    if (inlineFallback) {
+                        WebResearchService.emitInline(row, inlineText, stats);
+                        continue;
+                    }
                     row.put("read", WebResearchService.status("EMPTY", 0, "\u9875\u9762\u65e0\u53ef\u63d0\u53d6\u6b63\u6587\uff08\u62e6\u622a\u6216\u9700\u767b\u5f55\uff09\uff0c\u4e0d\u8981\u636e\u6b64\u63a8\u65ad\u300c\u6ca1\u6709\u8fd9\u4e2a\u4fe1\u606f\u300d"));
                     ++stats.empty;
                     continue;
@@ -179,6 +183,10 @@ public class WebResearchService {
                 ++stats.fetched;
             }
             catch (WebSearchException e) {
+                if (inlineFallback) {
+                    WebResearchService.emitInline(row, inlineText, stats);
+                    continue;
+                }
                 int code = e.getStatus();
                 if (code == 403 || code == 404) {
                     ++stats.blocked;
@@ -189,11 +197,26 @@ public class WebResearchService {
                 row.put("read", WebResearchService.status("ERROR", code, "\u6293\u53d6\u5931\u8d25\uff1a" + e.getMessage()));
             }
             catch (Exception e) {
+                if (inlineFallback) {
+                    WebResearchService.emitInline(row, inlineText, stats);
+                    continue;
+                }
                 ++stats.empty;
                 row.put("read", WebResearchService.status("ERROR", 0, String.valueOf(e.getMessage())));
             }
         }
         return stats;
+    }
+
+    private static void emitInline(Map<String, Object> row, String inlineText, ReadStats stats) {
+        String body = WebResearchService.trim(inlineText, Math.min(5000, 18000 - stats.contentChars));
+        stats.contentChars = stats.contentChars + (body == null ? 0 : body.length());
+        ++stats.inline;
+        LinkedHashMap<String, Object> r = new LinkedHashMap<String, Object>();
+        r.put("status", "INLINE");
+        r.put("chars", body == null ? 0 : body.length());
+        r.put("content", body);
+        row.put("read", r);
     }
 
     public static int fetchCount(int wanted) {

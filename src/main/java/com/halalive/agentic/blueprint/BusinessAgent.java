@@ -79,7 +79,10 @@ public final class BusinessAgent implements AutoCloseable {
                 blueprint.options().promptCharBudget()))
                 : modules;
 
+        String agentType = blueprint.id() == null || blueprint.id().isBlank() ? "agent" : blueprint.id();
         this.agent = AgentBuilder.builder()
+                .id(com.halalive.agentic.agent.AgentId.of(agentType,
+                        java.util.UUID.randomUUID().toString().substring(0, 8)))
                 .model(blueprint.model())
                 .instructions(blueprint.instructions())
                 .toolRegistry(registry)

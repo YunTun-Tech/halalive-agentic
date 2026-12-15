@@ -211,16 +211,24 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         for (; steps < maxSteps; steps++) {
             LlmClient.ChatRequest request = new LlmClient.ChatRequest(
                     agent.getModel(), List.copyOf(messages), tools, temperature);
+            com.halalive.agentic.observe.AgentPromptLog.logRequest(agent.getId(), sidOf(ctx), steps + 1, request);
             long llmStart = System.currentTimeMillis();
-            LlmClient.ChatResponse resp = sink == null
-                    ? llm.complete(request)
-                    : llm.completeStream(request, new LlmClient.StreamListener() {
-                        @Override
-                        public void onDelta(String token) {
-                            sink.onToken(token);
-                        }
-                    });
+            LlmClient.ChatResponse resp;
+            com.halalive.agentic.observe.AgentPromptLog.setCurrentAgent(agent.getId());
+            try {
+                resp = sink == null
+                        ? llm.complete(request)
+                        : llm.completeStream(request, new LlmClient.StreamListener() {
+                            @Override
+                            public void onDelta(String token) {
+                                sink.onToken(token);
+                            }
+                        });
+            } finally {
+                com.halalive.agentic.observe.AgentPromptLog.clearCurrentAgent();
+            }
             long llmMs = System.currentTimeMillis() - llmStart;
+            com.halalive.agentic.observe.AgentPromptLog.logResponse(agent.getId(), sidOf(ctx), steps + 1, llmMs, resp);
             if (resp == null) {
                 log.error("[CS-CHAIN] hop=REACT-ERR sid={} reason=模型无响应 step={} llmMs={}",
                         sidOf(ctx), steps + 1, llmMs);
@@ -303,6 +311,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                 .completedAt(done)
                 .durationMs(done.toEpochMilli() - startedAt.toEpochMilli())
                 .build();
+        com.halalive.agentic.observe.AgentPromptLog.logFinal(agent.getId(), sidOf(ctx), result);
         if (sink != null) {
             sink.onFinish(result);
         }

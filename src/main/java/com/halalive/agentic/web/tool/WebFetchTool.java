@@ -19,7 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 @Component
-@AgenticTool(name = "web_fetch", description = "Fetch one web page as Markdown (title + content) for close reading", displayName = "网页抓取", displayDescription = "抓取单个网页正文（Markdown），用于核对公司信息与产品线", tags = {"web", "research"})
+@AgenticTool(name = "web_fetch", description = "Fetch one web page as Markdown (title + content) for close reading", displayName = "网页抓取", displayDescription = "抓取单个网页正文（Markdown），用于核对公司信息与产品线；已知 URL 抓取优先走 DeepSeek 抓取接口（URL 作为参数）", tags = {"web", "research"})
 public class WebFetchTool implements Tool {
 
     private static final Logger log = LoggerFactory.getLogger(WebFetchTool.class);
@@ -40,7 +40,7 @@ public class WebFetchTool implements Tool {
     public ToolDefinition getDefinition() {
         return ToolDefinition.builder()
                 .name("web_fetch")
-                .description("Fetch ONE page and return {title, content} as Markdown. Use it after web_search when a specific page matters (their about page, product list, a news item). Only http/https URLs with a host. Content may be empty if the site blocks crawling — then say so instead of guessing.")
+                .description("PREFERRED way to read any specific web page: pass the URL as the url parameter; the backend routes to DeepSeek fetch API (/v1/tools/fetch with url param) first, browser only fallback. Returns {title, content} as Markdown. Use it after web_search when a specific page matters (their about page, product list, a news item). Only http/https URLs with a host. Content may be empty if the site blocks crawling — then say so instead of guessing.")
                 .parameters(List.of(ToolDefinition.ParameterDef.builder().name("url").type("string").description("Absolute http(s) URL").required(true).build()))
                 .tags(Set.of("web", "research"))
                 .requiresApproval(false)
