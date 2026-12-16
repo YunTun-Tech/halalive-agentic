@@ -20,8 +20,12 @@ public record ContextBudget(int maxPromptTokens, int keepRecentMessages, int max
         maxToolObservationChars = maxToolObservationChars <= 0 ? 2000 : maxToolObservationChars;
     }
 
+    /**
+     * 默认 24000 tokens：审核/写稿这类智能体的系统提示词本身就有 2 万字符（约 1 万 token），
+     * 6000 会把提示词尾部（如 11 维 JSON 输出契约）整段截掉，模型只能回散文。
+     */
     public static ContextBudget defaults() {
-        return new ContextBudget(6000, 4, 2000);
+        return new ContextBudget(24000, 4, 2000);
     }
 
     public static ContextBudget small() {

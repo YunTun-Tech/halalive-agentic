@@ -62,8 +62,10 @@ public final class ContextAssembler {
         }
 
         if (used > budget.maxPromptTokens()) {
-            sys = trimSystem(sys, Math.max(200, budget.maxPromptTokens() / 4));
-            used = TokenEstimator.estimate(sys) + TokenEstimator.estimate(user);
+            int userTokens = TokenEstimator.estimate(user);
+            int sysTokenBudget = Math.max(200, budget.maxPromptTokens() - userTokens);
+            sys = trimSystem(sys, sysTokenBudget);
+            used = TokenEstimator.estimate(sys) + userTokens;
         }
 
         kept.add(new LlmClient.Message("system", sys));
@@ -85,11 +87,21 @@ public final class ContextAssembler {
         return new LlmClient.Message(m.role(), clipped, m.toolCallId(), m.toolCalls());
     }
 
-    /** system 超预算时保留前 1/4（通常是指令），其余记忆块丢弃。 */
-    private String trimSystem(String system, int keepChars) {
-        if (system.length() <= keepChars) {
+    /** system 超预算时尽量保留指令前缀（按 token 预算二分截断，不再误用 token/4 当字符数）。 */
+    private String trimSystem(String system, int maxTokens) {
+        if (TokenEstimator.estimate(system) <= maxTokens) {
             return system;
         }
-        return system.substring(0, keepChars) + "\n…[记忆块超出预算已截断]";
+        int lo = 0;
+        int hi = system.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            if (TokenEstimator.estimate(system.substring(0, mid)) <= maxTokens) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return system.substring(0, lo) + "\n…[记忆块超出预算已截断]";
     }
 }
