@@ -75,6 +75,24 @@ public class AgenticAutoConfiguration {
         return new InMemoryMetricsSink();
     }
 
+    @Bean
+    @ConditionalOnMissingBean
+    public com.halalive.agentic.trace.TraceRecorder agenticTraceRecorder() {
+        return com.halalive.agentic.trace.TraceRecorder.noop();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public com.halalive.agentic.trace.SpanRecorder agenticSpanRecorder() {
+        return com.halalive.agentic.trace.SpanRecorder.noop();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public com.halalive.agentic.trace.TraceSampler agenticTraceSampler(AgenticProperties properties) {
+        return new com.halalive.agentic.trace.RatioTraceSampler(properties.getTrace().getSampleRatio());
+    }
+
     /**
      * 调度器：业务侧实现 {@link com.halalive.agentic.dispatch.AgentProvider} 声明蓝图，
      * 启动时全部注册进 {@link BlueprintRegistry}，这里按 id 调度。
@@ -84,7 +102,12 @@ public class AgenticAutoConfiguration {
     public com.halalive.agentic.dispatch.AgentDispatcher agenticAgentDispatcher(
             BlueprintRegistry blueprintRegistry,
             LlmClient llm,
-            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.dispatch.AgentProvider> providers) {
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.dispatch.AgentProvider> providers,
+            org.springframework.beans.factory.ObjectProvider<MetricsSink> metricsSink,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.TraceRecorder> traceRecorder,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.SpanRecorder> spanRecorder,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.TraceSampler> traceSampler,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.event.AgentEventBus> eventBus) {
         providers.orderedStream().forEach(p -> {
             try {
                 blueprintRegistry.register(p.blueprint());
@@ -94,6 +117,8 @@ public class AgenticAutoConfiguration {
         });
         log.info("[agentic] agents: {}", blueprintRegistry.list().stream()
                 .map(com.halalive.agentic.blueprint.AgentBlueprint::id).toList());
-        return new com.halalive.agentic.dispatch.AgentDispatcher(blueprintRegistry, llm);
+        return new com.halalive.agentic.dispatch.AgentDispatcher(blueprintRegistry, llm,
+                metricsSink.getIfAvailable(), traceRecorder.getIfAvailable(), spanRecorder.getIfAvailable(),
+                traceSampler.getIfAvailable(), eventBus.getIfAvailable());
     }
 }

@@ -14,7 +14,9 @@ import com.halalive.agentic.memory.runtime.MemoryProfile;
 import com.halalive.agentic.observe.ExecutionMetrics;
 import com.halalive.agentic.observe.MeteredEngine;
 import com.halalive.agentic.observe.MetricsSink;
+import com.halalive.agentic.trace.SpanRecorder;
 import com.halalive.agentic.trace.TraceRecorder;
+import com.halalive.agentic.trace.TraceSampler;
 import com.halalive.agentic.trace.TracingEngine;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.AgentStreamSink;
@@ -70,6 +72,17 @@ public final class BusinessAgent implements AutoCloseable {
      */
     public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
                          MetricsSink sink, TraceRecorder tracer) {
+        this(blueprint, llm, modules, sink, tracer, null, null, null);
+    }
+
+    /**
+     * @param spanRecorder span 出口；null 则不记录 span（但根 span/事件仍可用 noop 安全运行）
+     * @param sampler      采样器；null 则全量采样
+     * @param eventBus     生命周期事件总线；null 则不发布事件
+     */
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
+                         MetricsSink sink, TraceRecorder tracer, SpanRecorder spanRecorder,
+                         TraceSampler sampler, com.halalive.agentic.event.AgentEventBus eventBus) {
         this.blueprint = blueprint;
         this.registry = new DefaultToolRegistry();
         blueprint.tools().forEach(registry::register);
@@ -91,12 +104,15 @@ public final class BusinessAgent implements AutoCloseable {
 
         this.metrics = new ExecutionMetrics(sink);
         com.halalive.agentic.orchestration.AgentEngine core = new MeteredEngine(
-                EngineFactory.create(blueprint.mode(), llm, blueprint.model(),
+                EngineFactory.create(blueprint.mode(),
+                        llm == null ? null : new com.halalive.agentic.trace.TracingLlmClient(llm),
+                        blueprint.model(),
                         this.modules.bridge(), blueprint.options()),
                 metrics, blueprint.id(), blueprint.mode().name());
-        this.engine = tracer == null
-                ? core
-                : new TracingEngine(core, tracer, blueprint.id(), blueprint.mode().name());
+        this.engine = new TracingEngine(core, tracer, blueprint.id(), blueprint.mode().name(),
+                spanRecorder == null ? com.halalive.agentic.trace.SpanRecorder.noop() : spanRecorder,
+                sampler == null ? com.halalive.agentic.trace.TraceSampler.always() : sampler,
+                eventBus);
     }
 
     /** 同步对话（内部仍是异步引擎，这里只是 join）。 */
@@ -131,12 +147,7 @@ public final class BusinessAgent implements AutoCloseable {
                 .toolRegistry(registry)
                 .extensions(extensions)
                 .build();
-        AgentEngine target = engine instanceof com.halalive.agentic.trace.TracingEngine tracing
-                ? tracing.delegate() : engine;
-        if (target instanceof MeteredEngine metered) {
-            target = metered.delegate();
-        }
-        if (target instanceof StreamingAgentEngine streaming) {
+        if (engine instanceof StreamingAgentEngine streaming) {
             return streaming.executeStream(agent, ctx, sink);
         }
         return engine.execute(agent, ctx).thenApply(result -> {

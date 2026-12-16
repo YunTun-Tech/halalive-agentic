@@ -6,55 +6,157 @@ package com.halalive.agentic.trace;
 import com.halalive.agentic.agent.Agent;
 import com.halalive.agentic.agent.AgentContext;
 import com.halalive.agentic.agent.AgentResult;
+import com.halalive.agentic.event.AgentEvent;
+import com.halalive.agentic.event.AgentEventBus;
 import com.halalive.agentic.orchestration.AgentEngine;
+import com.halalive.agentic.orchestration.AgentStreamSink;
+import com.halalive.agentic.orchestration.StreamingAgentEngine;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
- * 轨迹装饰器：包任意 AgentEngine，整轮结束后落一条轨迹。
+ * 轨迹装饰器：包任意 AgentEngine，整轮结束后落一条轨迹 + 根 span + 生命周期事件。
  *
  * <p>与 MeteredEngine 的分工：指标回答"快不快、有没有错"，
  * 轨迹回答"这一轮到底发生了什么"——两者可以同时套。</p>
  *
  * @author devon
  */
-public final class TracingEngine implements AgentEngine {
+public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
 
     private final AgentEngine delegate;
     private final TraceRecorder recorder;
     private final String agentId;
     private final String mode;
+    private final SpanRecorder spanRecorder;
+    private final TraceSampler sampler;
+    private final AgentEventBus eventBus;
 
     public TracingEngine(AgentEngine delegate, TraceRecorder recorder, String agentId, String mode) {
+        this(delegate, recorder, agentId, mode, SpanRecorder.noop(), TraceSampler.always(), null);
+    }
+
+    public TracingEngine(AgentEngine delegate, TraceRecorder recorder, String agentId, String mode,
+                         SpanRecorder spanRecorder, TraceSampler sampler, AgentEventBus eventBus) {
         this.delegate = delegate;
         this.recorder = recorder == null ? TraceRecorder.noop() : recorder;
         this.agentId = agentId;
         this.mode = mode;
+        this.spanRecorder = spanRecorder == null ? SpanRecorder.noop() : spanRecorder;
+        this.sampler = sampler == null ? TraceSampler.always() : sampler;
+        this.eventBus = eventBus;
     }
 
     @Override
     public CompletableFuture<AgentResult> execute(Agent agent, AgentContext ctx) {
+        return wrap(agent, ctx, false, null);
+    }
+
+    @Override
+    public CompletableFuture<AgentResult> executeStream(Agent agent, AgentContext ctx, AgentStreamSink sink) {
+        return wrap(agent, ctx, true, sink);
+    }
+
+    private CompletableFuture<AgentResult> wrap(Agent agent, AgentContext ctx, boolean stream, AgentStreamSink sink) {
         long t0 = System.currentTimeMillis();
         String input = text(ctx);
         String sessionId = sessionId(ctx);
-
-        return delegate.execute(agent, ctx)
-                .thenApply(result -> {
-                    record(result, input, sessionId, t0, null);
-                    return result;
-                })
-                .exceptionally(error -> {
-                    record(null, input, sessionId, t0, error);
-                    throw new java.util.concurrent.CompletionException(error);
-                });
+        TraceScope prev = TraceScope.current();
+        String traceId = prev != null ? prev.traceId()
+                : (ctx != null && ctx.getTaskId() != null ? ctx.getTaskId() : UUID.randomUUID().toString());
+        TraceScope scope = TraceScope.start(traceId, spanRecorder, sampler.sample(traceId));
+        try {
+            if (ctx != null) {
+                Map<String, Object> ext = ctx.getExtensions() == null
+                        ? new LinkedHashMap<>() : new LinkedHashMap<>(ctx.getExtensions());
+                ext.put(TraceScope.EXT_KEY, scope);
+                ctx.setExtensions(ext);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        SpanHandle root = scope.startRoot(TraceSpan.Kind.RUN, "agent.run." + agentId);
+        if (agentId != null) {
+            root.attr("agent.type", agentId);
+        }
+        CompletableFuture<AgentResult> future;
+        try {
+            future = (stream && delegate instanceof StreamingAgentEngine s)
+                    ? s.executeStream(agent, ctx, sink)
+                    : delegate.execute(agent, ctx);
+        } catch (RuntimeException e) {
+            root.error(e);
+            root.close();
+            TraceScope.attach(prev);
+            record(null, input, sessionId, t0, e);
+            throw e;
+        }
+        TraceScope.attach(prev);
+        return future.whenComplete((result, error) -> {
+            TraceScope insidePrev = TraceScope.current();
+            TraceScope.attach(scope);
+            try {
+                if (error != null) {
+                    root.error(rootCause(error));
+                    publish("agent.run.failed", traceId, sessionId, error);
+                } else {
+                    if (result != null && result.getOutput() != null) {
+                        Object p = result.getOutput().get("promptTokens");
+                        Object c = result.getOutput().get("completionTokens");
+                        root.tokens(p instanceof Number n ? n.longValue() : 0,
+                                c instanceof Number n ? n.longValue() : 0);
+                    }
+                    if (result != null && !result.isSuccess()) {
+                        root.error(result.getMessage());
+                    }
+                    publish("agent.run.completed", traceId, sessionId, null);
+                }
+            } catch (RuntimeException ignored) {
+            } finally {
+                try {
+                    root.close();
+                } catch (RuntimeException ignored) {
+                }
+                record(error == null ? result : null, input, sessionId, t0, error);
+                TraceScope.attach(insidePrev);
+            }
+        });
     }
 
     public AgentEngine delegate() {
         return delegate;
+    }
+
+    private void publish(String topic, String traceId, String sessionId, Throwable error) {
+        if (eventBus == null) {
+            return;
+        }
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("traceId", traceId);
+            payload.put("success", error == null);
+            AgentEvent event = AgentEvent.builder()
+                    .topic(topic)
+                    .agentId(agentId)
+                    .sessionId(sessionId)
+                    .payload(payload)
+                    .build();
+            eventBus.publish(event);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private static Throwable rootCause(Throwable error) {
+        Throwable cur = error;
+        while (cur instanceof CompletionException && cur.getCause() != null && cur.getCause() != cur) {
+            cur = cur.getCause();
+        }
+        return cur;
     }
 
     private void record(AgentResult result, String input, String sessionId, long t0, Throwable error) {

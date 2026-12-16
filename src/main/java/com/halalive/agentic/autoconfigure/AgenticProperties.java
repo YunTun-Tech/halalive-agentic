@@ -37,6 +37,15 @@ public class AgenticProperties {
     /** 智能体蓝图：id → 配置项（见 BlueprintConfig）。 */
     private Map<String, Map<String, Object>> blueprints = new LinkedHashMap<>();
 
+    /** 追踪配置。 */
+    private Trace trace = new Trace();
+
+    @Data
+    public static class Trace {
+        /** 头部采样比例 0–1（ERROR span 无论采样与否都保留）。 */
+        private double sampleRatio = 1.0;
+    }
+
     @Data
     public static class Llm {
         /** OpenAI 兼容端点；为空则用回声客户端（仅本地联调）。 */

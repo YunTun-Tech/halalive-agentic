@@ -66,7 +66,16 @@ public final class ToolCallEngine implements AgentEngine {
 
     @Override
     public CompletableFuture<AgentResult> execute(Agent agent, AgentContext ctx) {
-        return CompletableFuture.supplyAsync(() -> run(agent, ctx), pool);
+        return CompletableFuture.supplyAsync(() -> {
+            com.halalive.agentic.trace.TraceScope scope = com.halalive.agentic.trace.TraceScope.from(ctx);
+            com.halalive.agentic.trace.TraceScope prev = com.halalive.agentic.trace.TraceScope.current();
+            com.halalive.agentic.trace.TraceScope.attach(scope);
+            try {
+                return run(agent, ctx);
+            } finally {
+                com.halalive.agentic.trace.TraceScope.attach(prev);
+            }
+        }, pool);
     }
 
     private AgentResult run(Agent agent, AgentContext ctx) {
@@ -95,6 +104,10 @@ public final class ToolCallEngine implements AgentEngine {
         int completionTokens = 0;
 
         for (; rounds < maxRounds; rounds++) {
+            com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.current();
+            com.halalive.agentic.trace.SpanHandle stepSpan = traceScope == null ? null
+                    : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.STEP, "toolcall.step." + (rounds + 1));
+            try {
             LlmClient.ChatResponse resp = llm.complete(
                     new LlmClient.ChatRequest(agent.getModel(), List.copyOf(messages), tools, temperature));
             if (resp == null) {
@@ -114,6 +127,11 @@ public final class ToolCallEngine implements AgentEngine {
                         .success(result.isSuccess()).errorMessage(result.getErrorMessage())
                         .calledAt(Instant.now()).build());
                 messages.add(new LlmClient.Message("tool", observation(result), call.id(), List.of()));
+            }
+            } finally {
+                if (stepSpan != null) {
+                    stepSpan.close();
+                }
             }
         }
 
@@ -142,6 +160,35 @@ public final class ToolCallEngine implements AgentEngine {
     }
 
     private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Session session) {
+        com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.current();
+        com.halalive.agentic.trace.SpanHandle toolSpan = traceScope == null ? null
+                : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.TOOL, "tool." + call.name());
+        if (toolSpan != null) {
+            toolSpan.attr("gen_ai.tool.name", call.name());
+            if (call.arguments() != null) {
+                toolSpan.attr("tool.args_summary",
+                        com.halalive.agentic.trace.Redactor.summary(String.valueOf(call.arguments()), 256));
+            }
+        }
+        try {
+            ToolResult result = invokeInner(registry, call, session);
+            if (toolSpan != null && !result.isSuccess()) {
+                toolSpan.error(result.getErrorMessage());
+            }
+            return result;
+        } catch (RuntimeException e) {
+            if (toolSpan != null) {
+                toolSpan.error(e);
+            }
+            throw e;
+        } finally {
+            if (toolSpan != null) {
+                toolSpan.close();
+            }
+        }
+    }
+
+    private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Session session) {
         Optional<Tool> tool = registry.get(call.name());
         if (tool.isEmpty()) {
             return ToolResult.builder().invocationId(call.id()).success(false)

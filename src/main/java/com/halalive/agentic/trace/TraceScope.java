@@ -25,6 +25,7 @@ public final class TraceScope {
     private final SpanRecorder recorder;
     private final boolean sampled;
     private final ThreadLocal<Deque<String>> spanStack = ThreadLocal.withInitial(ArrayDeque::new);
+    private volatile String rootSpanId;
 
     private TraceScope(String traceId, SpanRecorder recorder, boolean sampled) {
         this.traceId = traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
@@ -86,10 +87,13 @@ public final class TraceScope {
         return sampled;
     }
 
-    /** 开一个子 span：parent = 当前栈顶（没有则 null）。 */
+    /** 开一个子 span：parent = 当前栈顶；栈空时回落根 span（跨线程场景）。 */
     public SpanHandle start(TraceSpan.Kind kind, String name) {
         Deque<String> stack = spanStack.get();
         String parent = stack.peek();
+        if (parent == null) {
+            parent = rootSpanId;
+        }
         String spanId = newId();
         stack.push(spanId);
         return new SpanHandle(this, spanId, parent, kind, name);
@@ -98,6 +102,7 @@ public final class TraceScope {
     /** 开根 span：根是后续子 span 的 parent。 */
     public SpanHandle startRoot(TraceSpan.Kind kind, String name) {
         String spanId = newId();
+        this.rootSpanId = spanId;
         Deque<String> stack = spanStack.get();
         stack.push(spanId);
         return new SpanHandle(this, spanId, null, kind, name);

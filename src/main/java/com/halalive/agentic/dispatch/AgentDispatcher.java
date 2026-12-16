@@ -46,13 +46,38 @@ import java.util.Optional;
  * 业务侧只实现 {@link AgentProvider} 声明蓝图，不关心构建与执行细节。</p>
  */
 @Slf4j
-@RequiredArgsConstructor
 public class AgentDispatcher {
 
     private static final String LOG_TAG = "[AGENT-DISPATCH]";
 
     private final BlueprintRegistry registry;
     private final LlmClient llm;
+    private final com.halalive.agentic.observe.MetricsSink metricsSink;
+    private final com.halalive.agentic.trace.TraceRecorder traceRecorder;
+    private final com.halalive.agentic.trace.SpanRecorder spanRecorder;
+    private final com.halalive.agentic.trace.TraceSampler traceSampler;
+    private final com.halalive.agentic.event.AgentEventBus eventBus;
+
+    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm) {
+        this(registry, llm, null, null,
+                com.halalive.agentic.trace.SpanRecorder.noop(),
+                com.halalive.agentic.trace.TraceSampler.always(), null);
+    }
+
+    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
+                           com.halalive.agentic.observe.MetricsSink metricsSink,
+                           com.halalive.agentic.trace.TraceRecorder traceRecorder,
+                           com.halalive.agentic.trace.SpanRecorder spanRecorder,
+                           com.halalive.agentic.trace.TraceSampler traceSampler,
+                           com.halalive.agentic.event.AgentEventBus eventBus) {
+        this.registry = registry;
+        this.llm = llm;
+        this.metricsSink = metricsSink;
+        this.traceRecorder = traceRecorder;
+        this.spanRecorder = spanRecorder;
+        this.traceSampler = traceSampler;
+        this.eventBus = eventBus;
+    }
 
     /** 是否已注册该智能体。 */
     public boolean isRegistered(String agentType) {
@@ -70,7 +95,8 @@ public class AgentDispatcher {
             log.warn(LOG_TAG + " Unregistered agentType='{}'. Registered: {}", agentType, registeredTypes());
             return null;
         }
-        return new BusinessAgent(blueprint.get(), llm);
+        return new BusinessAgent(blueprint.get(), llm, null, metricsSink, traceRecorder,
+                spanRecorder, traceSampler, eventBus);
     }
 
     /** 执行一次；input 作为这次任务的入参。 */

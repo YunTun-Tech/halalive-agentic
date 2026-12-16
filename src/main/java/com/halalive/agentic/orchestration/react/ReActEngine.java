@@ -134,9 +134,13 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         if (wanted != null && !wanted.isEmpty()) {
             GlobalTracing.setTraceId(wanted);
         }
+        com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.from(ctx);
+        com.halalive.agentic.trace.TraceScope prevScope = com.halalive.agentic.trace.TraceScope.current();
+        com.halalive.agentic.trace.TraceScope.attach(traceScope);
         try {
             return run(agent, ctx, sink);
         } finally {
+            com.halalive.agentic.trace.TraceScope.attach(prevScope);
             if (original == null || original.isEmpty()) {
                 GlobalTracing.remove();
             } else {
@@ -209,6 +213,10 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         int completionTokens = 0;
 
         for (; steps < maxSteps; steps++) {
+            com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.current();
+            com.halalive.agentic.trace.SpanHandle stepSpan = traceScope == null ? null
+                    : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.STEP, "react.step." + (steps + 1));
+            try {
             LlmClient.ChatRequest request = new LlmClient.ChatRequest(
                     agent.getModel(), List.copyOf(messages), tools, temperature);
             com.halalive.agentic.observe.AgentPromptLog.logRequest(agent.getId(), sidOf(ctx), steps + 1, request);
@@ -271,6 +279,11 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                     break;
                 }
             }
+            } finally {
+                if (stepSpan != null) {
+                    stepSpan.close();
+                }
+            }
         }
 
         if (answer == null) {
@@ -323,11 +336,35 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         String sid = session == null || session.getId() == null ? "-" : String.valueOf(session.getId());
         log.info("[CS-CHAIN] hop=TOOL-START sid={} tool={} argsChars={}",
                 sid, call.name(), String.valueOf(call.arguments()).length());
-        ToolResult result = invokeInner(registry, call, agent, session, t0);
-        log.info("[CS-CHAIN] hop=TOOL-END sid={} tool={} ok={} ms={} err={}",
-                sid, call.name(), result.isSuccess(), System.currentTimeMillis() - t0,
-                result.getErrorMessage());
-        return result;
+        com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.current();
+        com.halalive.agentic.trace.SpanHandle toolSpan = traceScope == null ? null
+                : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.TOOL, "tool." + call.name());
+        if (toolSpan != null) {
+            toolSpan.attr("gen_ai.tool.name", call.name());
+            if (call.arguments() != null) {
+                toolSpan.attr("tool.args_summary",
+                        com.halalive.agentic.trace.Redactor.summary(String.valueOf(call.arguments()), 256));
+            }
+        }
+        try {
+            ToolResult result = invokeInner(registry, call, agent, session, t0);
+            if (toolSpan != null && !result.isSuccess()) {
+                toolSpan.error(result.getErrorMessage());
+            }
+            log.info("[CS-CHAIN] hop=TOOL-END sid={} tool={} ok={} ms={} err={}",
+                    sid, call.name(), result.isSuccess(), System.currentTimeMillis() - t0,
+                    result.getErrorMessage());
+            return result;
+        } catch (RuntimeException e) {
+            if (toolSpan != null) {
+                toolSpan.error(e);
+            }
+            throw e;
+        } finally {
+            if (toolSpan != null) {
+                toolSpan.close();
+            }
+        }
     }
 
     private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Agent agent,
