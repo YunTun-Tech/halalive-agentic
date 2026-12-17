@@ -32,7 +32,7 @@ public final class TracingLlmClient implements LlmClient {
         if (scope == null) {
             return delegate.complete(request);
         }
-        String model = request == null ? null : request.model();
+        String model = request == null ? null : delegate.resolveModel(request.model());
         try (SpanHandle span = scope.start(TraceSpan.Kind.LLM, "llm." + (model == null ? "unknown" : model))) {
             if (model != null) {
                 span.model(model).attr("gen_ai.system", "halalive").attr("gen_ai.request.model", model);
@@ -65,7 +65,7 @@ public final class TracingLlmClient implements LlmClient {
         if (scope == null) {
             return delegate.completeStream(request, listener);
         }
-        String model = request == null ? null : request.model();
+        String model = request == null ? null : delegate.resolveModel(request.model());
         try (SpanHandle span = scope.start(TraceSpan.Kind.LLM, "llm." + (model == null ? "unknown" : model))) {
             span.attr("gen_ai.request.stream", true);
             if (model != null) {
@@ -88,7 +88,7 @@ public final class TracingLlmClient implements LlmClient {
 
     private Map<String, Object> composeDetail(LlmClient.ChatRequest request, LlmClient.ChatResponse resp) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("model", request == null ? null : request.model());
+        payload.put("model", request == null ? null : delegate.resolveModel(request.model()));
         payload.put("temperature", request == null ? null : request.temperature());
         List<Map<String, Object>> msgs = new ArrayList<>();
         if (request != null && request.messages() != null) {

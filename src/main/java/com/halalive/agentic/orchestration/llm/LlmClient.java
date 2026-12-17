@@ -55,6 +55,14 @@ public interface LlmClient {
     ChatResponse complete(ChatRequest request);
 
     /**
+     * 把请求里的模型名解析成实际落库/计费用的模型名（例如蓝图写 "default" 时由实现方映射到真实模型）。
+     * 默认原样返回；用于 trace span 的 model 属性与明细里的 model 字段。
+     */
+    default String resolveModel(String requestedModel) {
+        return requestedModel;
+    }
+
+    /**
      * 流式补全：边到边推。
      *
      * <p>默认实现退化为一次性调用（先 onDelta 再 onComplete），

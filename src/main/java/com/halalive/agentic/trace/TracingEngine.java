@@ -88,7 +88,7 @@ public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
             forceDetail = Boolean.TRUE.equals(ctx.getExtensions().get(DETAIL_FORCE_KEY));
         }
         TraceScope scope = TraceScope.start(traceId, spanRecorder, sampler.sample(traceId),
-                detailRecorder, detailEnabled || forceDetail);
+                detailRecorder, TraceDetailSwitch.isEnabled(detailEnabled) || forceDetail);
         try {
             if (ctx != null) {
                 Map<String, Object> ext = ctx.getExtensions() == null
