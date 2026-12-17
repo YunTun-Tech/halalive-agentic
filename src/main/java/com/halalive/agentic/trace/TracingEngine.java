@@ -81,8 +81,16 @@ public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
         String input = text(ctx);
         String sessionId = sessionId(ctx);
         TraceScope prev = TraceScope.current();
-        String traceId = prev != null ? prev.traceId()
-                : (ctx != null && ctx.getTaskId() != null ? ctx.getTaskId() : UUID.randomUUID().toString());
+        String traceId;
+        if (prev != null) {
+            traceId = prev.traceId();
+        } else if (ctx != null && ctx.getTaskId() != null) {
+            // taskId 是业务任务号（同一 campaign/批任务会反复执行多次），每次执行必须有唯一的 traceId；
+            // 直接用 taskId 会让同一任务的多条执行共用 trace_id，列表 key 冲突、点开把多次执行揉成一棵树。
+            traceId = ctx.getTaskId() + "#" + UUID.randomUUID().toString().substring(0, 8);
+        } else {
+            traceId = UUID.randomUUID().toString();
+        }
         boolean forceDetail = false;
         if (ctx != null && ctx.getExtensions() != null) {
             forceDetail = Boolean.TRUE.equals(ctx.getExtensions().get(DETAIL_FORCE_KEY));
