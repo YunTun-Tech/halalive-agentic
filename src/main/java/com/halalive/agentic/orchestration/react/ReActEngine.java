@@ -257,7 +257,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                 if (sink != null) {
                     sink.onToolCall(call.name(), call.arguments());
                 }
-                ToolResult result = invoke(registry, call, agent, session);
+                ToolResult result = invoke(registry, call, agent, session, ctx == null ? null : ctx.getTaskId());
                 if (sink != null) {
                     sink.onToolResult(call.name(), result.isSuccess(), result.getData());
                 }
@@ -331,7 +331,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         return result;
     }
 
-    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Agent agent, Session session) {
+    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Agent agent, Session session, String taskId) {
         long t0 = System.currentTimeMillis();
         String sid = session == null || session.getId() == null ? "-" : String.valueOf(session.getId());
         log.info("[CS-CHAIN] hop=TOOL-START sid={} tool={} argsChars={}",
@@ -347,7 +347,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
             }
         }
         try {
-            ToolResult result = invokeInner(registry, call, agent, session, t0);
+            ToolResult result = invokeInner(registry, call, agent, session, taskId, t0);
             if (toolSpan != null && !result.isSuccess()) {
                 toolSpan.error(result.getErrorMessage());
             }
@@ -382,7 +382,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     }
 
     private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Agent agent,
-                                   Session session, long t0) {
+                                   Session session, String taskId, long t0) {
         Optional<Tool> tool = registry.get(call.name());
         if (tool.isEmpty()) {
             return ToolResult.builder()
@@ -411,7 +411,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                     .invocationId(call.id())
                     .arguments(call.arguments())
                     .agentId(agent.getId() == null ? null : agent.getId().toString())
-                    .sessionId(session == null || session.getId() == null ? null : session.getId().toString())
+                    .sessionId(session == null || session.getId() == null ? taskId : session.getId().toString())
                     .build();
             return tool.get().execute(input)
                     .orTimeout(toolTimeoutMs, TimeUnit.MILLISECONDS)

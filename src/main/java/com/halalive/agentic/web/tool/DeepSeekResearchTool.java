@@ -53,7 +53,7 @@ public class DeepSeekResearchTool implements Tool {
     private final String baseUrl;
     private final String configuredKey;
     private final String model;
-    private final ToolRunBudget budget = new ToolRunBudget(6, 900000L);
+    private final ToolRunBudget budget;
 
     public DeepSeekResearchTool(
             RestTemplateBuilder builder,
@@ -61,15 +61,18 @@ public class DeepSeekResearchTool implements Tool {
             SecretSource secretSource,
             @Value("${deepseek.base-url:${agentic.deepseek.base-url:https://api.deepseek.com}}") String baseUrl,
             @Value("${deepseek.api-key:${agentic.deepseek.api-key:}}") String configuredKey,
-            @Value("${agentic.deepseek.research-model:deepseek-flash}") String model) {
+            @Value("${agentic.deepseek.research-model:deepseek-flash}") String model,
+            @Value("${agentic.web.search.max-per-task:12}") int maxPerTask,
+            @Value("${agentic.web.budget.window-ms:900000}") long windowMs) {
         this.rest = builder.setConnectTimeout(Duration.ofSeconds(5))
-                .setReadTimeout(Duration.ofSeconds(120))
+                .setReadTimeout(Duration.ofSeconds(240))
                 .build();
         this.objectMapper = objectMapper;
         this.secretSource = secretSource;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.configuredKey = configuredKey;
         this.model = model == null || model.isBlank() ? "deepseek-flash" : model.trim();
+        this.budget = new ToolRunBudget(maxPerTask, windowMs);
         log.info("[TOOL-DEEPSEEK-RESEARCH] baseUrl={} model={} keyConfigured={}",
                 this.baseUrl, this.model, !apiKey().isEmpty());
     }
@@ -112,7 +115,7 @@ public class DeepSeekResearchTool implements Tool {
                 return fail(input, "TOOL_UNAVAILABLE: 未配置 DeepSeek API Key（deepseek.api-key 或环境变量 DEEPSEEK_API_KEY）。不要重试，告诉用户去配置。");
             }
             if (!budget.acquire(input.getSessionId())) {
-                return fail(input, "本次任务联网研究次数已用完（6 次 / 15 分钟）。用已有结果作答。");
+                return fail(input, "本次任务联网研究次数已用完（" + budget.max() + " 次 / 15 分钟）。用已有结果作答。");
             }
             boolean search = boolOr(args.get("search"), true);
             boolean readUrl = boolOr(args.get("readUrl"), true);

@@ -121,7 +121,7 @@ public final class ToolCallEngine implements AgentEngine {
             }
             messages.add(new LlmClient.Message("assistant", resp.content(), null, resp.toolCalls()));
             for (LlmClient.ToolCall call : resp.toolCalls()) {
-                ToolResult result = invoke(registry, call, session);
+                ToolResult result = invoke(registry, call, session, ctx == null ? null : ctx.getTaskId());
                 records.add(AgentResult.ToolCallRecord.builder()
                         .toolName(call.name()).arguments(call.arguments()).result(result.getData())
                         .success(result.isSuccess()).errorMessage(result.getErrorMessage())
@@ -159,7 +159,7 @@ public final class ToolCallEngine implements AgentEngine {
                 .build();
     }
 
-    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Session session) {
+    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Session session, String taskId) {
         com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.current();
         com.halalive.agentic.trace.SpanHandle toolSpan = traceScope == null ? null
                 : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.TOOL, "tool." + call.name());
@@ -171,7 +171,7 @@ public final class ToolCallEngine implements AgentEngine {
             }
         }
         try {
-            ToolResult result = invokeInner(registry, call, session);
+            ToolResult result = invokeInner(registry, call, session, taskId);
             if (toolSpan != null && !result.isSuccess()) {
                 toolSpan.error(result.getErrorMessage());
             }
@@ -202,7 +202,7 @@ public final class ToolCallEngine implements AgentEngine {
         }
     }
 
-    private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Session session) {
+    private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Session session, String taskId) {
         Optional<Tool> tool = registry.get(call.name());
         if (tool.isEmpty()) {
             return ToolResult.builder().invocationId(call.id()).success(false)
@@ -212,7 +212,7 @@ public final class ToolCallEngine implements AgentEngine {
             return tool.get().execute(ToolInput.builder()
                             .invocationId(call.id())
                             .arguments(call.arguments())
-                            .sessionId(session == null || session.getId() == null ? null : session.getId().toString())
+                            .sessionId(session == null || session.getId() == null ? taskId : session.getId().toString())
                             .build())
                     .orTimeout(toolTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .join();

@@ -12,7 +12,7 @@
     </parent>
 
     <artifactId>halalive-agentic</artifactId>
-    <version>0.1.37-RELEASE</version>
+    <version>0.1.39-RELEASE</version>
     <packaging>jar</packaging>
 
     <name>halalive-agentic</name>
@@ -59,6 +59,14 @@
         <dependency>
             <groupId>org.seleniumhq.selenium</groupId>
             <artifactId>selenium-java</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Playwright（optional：PlaywrightPageReader 兜底抓取，用于和 Selenium 对比效果；宿主显式引入） -->
+        <dependency>
+            <groupId>com.microsoft.playwright</groupId>
+            <artifactId>playwright</artifactId>
+            <version>1.52.0</version>
             <optional>true</optional>
         </dependency>
 

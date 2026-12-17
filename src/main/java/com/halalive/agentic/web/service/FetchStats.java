@@ -25,6 +25,7 @@ public final class FetchStats {
     public static final String DEEPSEEK_FETCH = "deepseek_fetch";
     public static final String BROWSER = "browser";
     public static final String DEEPSEEK_READ_URL = "deepseek_read_url";
+    public static final String PLAYWRIGHT = "playwright";
 
     private static final Logger log = LoggerFactory.getLogger(FetchStats.class);
     private static final int LOG_EVERY = 20;
@@ -53,7 +54,7 @@ public final class FetchStats {
     /** 三条路径的累计快照，按固定顺序输出，便于横向对比。 */
     public static Map<String, Object> snapshot() {
         Map<String, Object> out = new LinkedHashMap<>();
-        for (String p : new String[]{DEEPSEEK_FETCH, BROWSER, DEEPSEEK_READ_URL}) {
+        for (String p : new String[]{DEEPSEEK_FETCH, BROWSER, PLAYWRIGHT, DEEPSEEK_READ_URL}) {
             Counter c = COUNTERS.get(p);
             out.put(p, c == null ? Counter.empty(p) : c.snapshot());
         }

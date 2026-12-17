@@ -38,18 +38,18 @@ public record ModeOptions(int maxSteps,
         maxReplans = Math.max(0, maxReplans);
         reflectRounds = reflectRounds <= 0 ? 2 : reflectRounds;
         samples = samples <= 0 ? 3 : samples;
-        toolTimeoutMs = toolTimeoutMs <= 0 ? 15_000 : toolTimeoutMs;
+        toolTimeoutMs = toolTimeoutMs <= 0 ? 60_000 : toolTimeoutMs;
         promptCharBudget = promptCharBudget <= 0 ? 2200 : promptCharBudget;
     }
 
     /** 对话型默认值。 */
     public static ModeOptions defaults() {
-        return new ModeOptions(8, 2, 12, 2, 2, 3, 0.2, 15_000, 2200);
+        return new ModeOptions(8, 2, 12, 2, 2, 3, 0.2, 60_000, 2200);
     }
 
     /** 深度任务：更多步数、更大预算。 */
     public static ModeOptions deep() {
-        return new ModeOptions(12, 3, 20, 3, 3, 5, 0.2, 30_000, 3200);
+        return new ModeOptions(12, 3, 20, 3, 3, 5, 0.2, 120_000, 3200);
     }
 
     public ModeOptions withPromptBudget(int budget) {

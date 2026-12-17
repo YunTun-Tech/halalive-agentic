@@ -26,6 +26,7 @@ import java.util.concurrent.CompletableFuture;
 import lombok.Generated;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -36,7 +37,7 @@ implements Tool {
     private static final Logger log = LoggerFactory.getLogger(WebSearchReadTool.class);
     private static final String LOG_TAG = "[TOOL-WEB-SEARCH-READ]";
     private final WebResearchService research;
-    private final ToolRunBudget budget = new ToolRunBudget(6, 900000L);
+    private final ToolRunBudget budget;
 
     @Override
     public ToolDefinition getDefinition() {
@@ -52,7 +53,7 @@ implements Tool {
                 return WebSearchReadTool.fail(input, "query is required");
             }
             if (!this.budget.acquire(input.getSessionId())) {
-                return WebSearchReadTool.fail(input, "\u672c\u6b21\u4efb\u52a1\u641c\u7d22\u6b21\u6570\u5df2\u7528\u5b8c\uff086 \u6b21\uff09\u3002\u7528\u5df2\u6709\u7ed3\u679c\u4f5c\u7b54\u3002");
+                return WebSearchReadTool.fail(input, "\u672c\u6b21\u4efb\u52a1\u641c\u7d22\u6b21\u6570\u5df2\u7528\u5b8c\uff08" + this.budget.max() + " \u6b21\uff09\u3002\u7528\u5df2\u6709\u7ed3\u679c\u4f5c\u7b54\u3002");
             }
             int wanted = WebSearchTool.clamp(WebSearchReadTool.intOf(args.get("count"), 6), 1, 20);
             int readTop = WebSearchTool.clamp(WebSearchReadTool.intOf(args.get("readTop"), 3), 0, 5);
@@ -107,8 +108,11 @@ implements Tool {
     }
 
     @Generated
-    public WebSearchReadTool(WebResearchService research) {
+    public WebSearchReadTool(WebResearchService research,
+                             @Value("${agentic.web.search.max-per-task:12}") int maxPerTask,
+                             @Value("${agentic.web.budget.window-ms:900000}") long windowMs) {
         this.research = research;
+        this.budget = new ToolRunBudget(maxPerTask, windowMs);
     }
 }
 
