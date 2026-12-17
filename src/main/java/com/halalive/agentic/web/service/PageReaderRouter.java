@@ -30,10 +30,10 @@ public class PageReaderRouter
 implements PageReader {
     @Generated
     private static final Logger log = LoggerFactory.getLogger(PageReaderRouter.class);
-    public static final String DEFAULT_ORDER = "deepseek";
+    public static final String DEFAULT_ORDER = "deepseek,playwright,browser";
     private final List<PageReader> ordered = new ArrayList<PageReader>();
 
-    public PageReaderRouter(List<PageReader> all, @Value(value="${agentic.web.fetch.order:deepseek}") String order) {
+    public PageReaderRouter(List<PageReader> all, @Value(value="${agentic.web.fetch.order:deepseek,playwright,browser}") String order) {
         for (String name : order.split(",")) {
             String n = name.trim().toLowerCase();
             if (n.isEmpty()) continue;
