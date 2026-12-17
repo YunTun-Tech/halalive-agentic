@@ -5,6 +5,11 @@ package com.halalive.agentic.trace;
 
 import com.halalive.agentic.orchestration.llm.LlmClient;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
  * 模型调用装饰器：对每次 complete/completeStream 开一个 LLM 子 span。
  * 没有 TraceScope 时直接透传（零开销路径）。
@@ -44,9 +49,11 @@ public final class TracingLlmClient implements LlmClient {
                             .attr("gen_ai.response.tool_call_count",
                                     resp.toolCalls() == null ? 0 : resp.toolCalls().size());
                 }
+                span.detail(composeDetail(request, resp));
                 return resp;
             } catch (RuntimeException e) {
                 span.error(e);
+                span.detail(composeErrorDetail(request, e));
                 throw e;
             }
         }
@@ -69,11 +76,55 @@ public final class TracingLlmClient implements LlmClient {
                 if (resp != null) {
                     span.tokens(resp.promptTokens(), resp.completionTokens());
                 }
+                span.detail(composeDetail(request, resp));
                 return resp;
             } catch (RuntimeException e) {
                 span.error(e);
+                span.detail(composeErrorDetail(request, e));
                 throw e;
             }
         }
+    }
+
+    private Map<String, Object> composeDetail(LlmClient.ChatRequest request, LlmClient.ChatResponse resp) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model", request == null ? null : request.model());
+        payload.put("temperature", request == null ? null : request.temperature());
+        List<Map<String, Object>> msgs = new ArrayList<>();
+        if (request != null && request.messages() != null) {
+            for (LlmClient.Message m : request.messages()) {
+                Map<String, Object> mm = new LinkedHashMap<>();
+                mm.put("role", m.role());
+                mm.put("content", m.content() == null ? "" : Redactor.summary(m.content(), DetailSanitizer.MAX_STRING));
+                if (m.toolCallId() != null) {
+                    mm.put("toolCallId", m.toolCallId());
+                }
+                if (m.toolCalls() != null && !m.toolCalls().isEmpty()) {
+                    mm.put("toolCalls", m.toolCalls());
+                }
+                msgs.add(mm);
+            }
+        }
+        payload.put("messages", msgs);
+        if (request != null && request.tools() != null) {
+            List<String> toolNames = new ArrayList<>();
+            request.tools().forEach(t -> toolNames.add(t.getName()));
+            payload.put("tools", toolNames);
+        }
+        if (resp != null) {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("content", resp.content() == null ? "" : Redactor.summary(resp.content(), DetailSanitizer.MAX_STRING));
+            r.put("toolCalls", resp.toolCalls() == null ? List.of() : resp.toolCalls());
+            r.put("promptTokens", resp.promptTokens());
+            r.put("completionTokens", resp.completionTokens());
+            payload.put("response", r);
+        }
+        return payload;
+    }
+
+    private Map<String, Object> composeErrorDetail(LlmClient.ChatRequest request, RuntimeException e) {
+        Map<String, Object> payload = composeDetail(request, null);
+        payload.put("error", e == null ? null : e.getClass().getSimpleName() + ": " + e.getMessage());
+        return payload;
     }
 }

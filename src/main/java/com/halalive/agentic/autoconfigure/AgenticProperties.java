@@ -44,6 +44,8 @@ public class AgenticProperties {
     public static class Trace {
         /** 头部采样比例 0–1（ERROR span 无论采样与否都保留）。 */
         private double sampleRatio = 1.0;
+        /** 全局执行明细采集（默认关；单次回放可通过 extensions 强制）。 */
+        private boolean detailEnabled = false;
     }
 
     @Data

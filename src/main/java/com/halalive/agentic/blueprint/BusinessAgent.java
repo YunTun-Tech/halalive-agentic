@@ -83,6 +83,13 @@ public final class BusinessAgent implements AutoCloseable {
     public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
                          MetricsSink sink, TraceRecorder tracer, SpanRecorder spanRecorder,
                          TraceSampler sampler, com.halalive.agentic.event.AgentEventBus eventBus) {
+        this(blueprint, llm, modules, sink, tracer, spanRecorder, sampler, eventBus, null, false);
+    }
+
+    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
+                         MetricsSink sink, TraceRecorder tracer, SpanRecorder spanRecorder,
+                         TraceSampler sampler, com.halalive.agentic.event.AgentEventBus eventBus,
+                         com.halalive.agentic.trace.DetailRecorder detailRecorder, boolean detailEnabled) {
         this.blueprint = blueprint;
         this.registry = new DefaultToolRegistry();
         blueprint.tools().forEach(registry::register);
@@ -112,7 +119,7 @@ public final class BusinessAgent implements AutoCloseable {
         this.engine = new TracingEngine(core, tracer, blueprint.id(), blueprint.mode().name(),
                 spanRecorder == null ? com.halalive.agentic.trace.SpanRecorder.noop() : spanRecorder,
                 sampler == null ? com.halalive.agentic.trace.TraceSampler.always() : sampler,
-                eventBus);
+                eventBus, detailRecorder, detailEnabled);
     }
 
     /** 同步对话（内部仍是异步引擎，这里只是 join）。 */

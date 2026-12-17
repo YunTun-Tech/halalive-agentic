@@ -93,6 +93,12 @@ public class AgenticAutoConfiguration {
         return new com.halalive.agentic.trace.RatioTraceSampler(properties.getTrace().getSampleRatio());
     }
 
+    @Bean
+    @ConditionalOnMissingBean
+    public com.halalive.agentic.trace.DetailRecorder agenticDetailRecorder() {
+        return com.halalive.agentic.trace.DetailRecorder.noop();
+    }
+
     /**
      * 调度器：业务侧实现 {@link com.halalive.agentic.dispatch.AgentProvider} 声明蓝图，
      * 启动时全部注册进 {@link BlueprintRegistry}，这里按 id 调度。
@@ -107,7 +113,9 @@ public class AgenticAutoConfiguration {
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.TraceRecorder> traceRecorder,
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.SpanRecorder> spanRecorder,
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.TraceSampler> traceSampler,
-            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.event.AgentEventBus> eventBus) {
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.event.AgentEventBus> eventBus,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.DetailRecorder> detailRecorder,
+            AgenticProperties properties) {
         providers.orderedStream().forEach(p -> {
             try {
                 blueprintRegistry.register(p.blueprint());
@@ -119,6 +127,7 @@ public class AgenticAutoConfiguration {
                 .map(com.halalive.agentic.blueprint.AgentBlueprint::id).toList());
         return new com.halalive.agentic.dispatch.AgentDispatcher(blueprintRegistry, llm,
                 metricsSink.getIfAvailable(), traceRecorder.getIfAvailable(), spanRecorder.getIfAvailable(),
-                traceSampler.getIfAvailable(), eventBus.getIfAvailable());
+                traceSampler.getIfAvailable(), eventBus.getIfAvailable(),
+                detailRecorder.getIfAvailable(), properties.getTrace().isDetailEnabled());
     }
 }

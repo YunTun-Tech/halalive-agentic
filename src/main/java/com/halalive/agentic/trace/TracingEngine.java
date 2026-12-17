@@ -37,13 +37,24 @@ public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
     private final SpanRecorder spanRecorder;
     private final TraceSampler sampler;
     private final AgentEventBus eventBus;
+    private final DetailRecorder detailRecorder;
+    private final boolean detailEnabled;
+
+    /** 明细采集强制开关（放在 AgentContext.extensions 里，回放/复盘时由调用方塞入）。 */
+    public static final String DETAIL_FORCE_KEY = "agentic.trace.detailForce";
 
     public TracingEngine(AgentEngine delegate, TraceRecorder recorder, String agentId, String mode) {
-        this(delegate, recorder, agentId, mode, SpanRecorder.noop(), TraceSampler.always(), null);
+        this(delegate, recorder, agentId, mode, SpanRecorder.noop(), TraceSampler.always(), null, null, false);
     }
 
     public TracingEngine(AgentEngine delegate, TraceRecorder recorder, String agentId, String mode,
                          SpanRecorder spanRecorder, TraceSampler sampler, AgentEventBus eventBus) {
+        this(delegate, recorder, agentId, mode, spanRecorder, sampler, eventBus, null, false);
+    }
+
+    public TracingEngine(AgentEngine delegate, TraceRecorder recorder, String agentId, String mode,
+                         SpanRecorder spanRecorder, TraceSampler sampler, AgentEventBus eventBus,
+                         DetailRecorder detailRecorder, boolean detailEnabled) {
         this.delegate = delegate;
         this.recorder = recorder == null ? TraceRecorder.noop() : recorder;
         this.agentId = agentId;
@@ -51,6 +62,8 @@ public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
         this.spanRecorder = spanRecorder == null ? SpanRecorder.noop() : spanRecorder;
         this.sampler = sampler == null ? TraceSampler.always() : sampler;
         this.eventBus = eventBus;
+        this.detailRecorder = detailRecorder == null ? DetailRecorder.noop() : detailRecorder;
+        this.detailEnabled = detailEnabled;
     }
 
     @Override
@@ -70,7 +83,12 @@ public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
         TraceScope prev = TraceScope.current();
         String traceId = prev != null ? prev.traceId()
                 : (ctx != null && ctx.getTaskId() != null ? ctx.getTaskId() : UUID.randomUUID().toString());
-        TraceScope scope = TraceScope.start(traceId, spanRecorder, sampler.sample(traceId));
+        boolean forceDetail = false;
+        if (ctx != null && ctx.getExtensions() != null) {
+            forceDetail = Boolean.TRUE.equals(ctx.getExtensions().get(DETAIL_FORCE_KEY));
+        }
+        TraceScope scope = TraceScope.start(traceId, spanRecorder, sampler.sample(traceId),
+                detailRecorder, detailEnabled || forceDetail);
         try {
             if (ctx != null) {
                 Map<String, Object> ext = ctx.getExtensions() == null
@@ -113,6 +131,15 @@ public final class TracingEngine implements AgentEngine, StreamingAgentEngine {
                     }
                     if (result != null && !result.isSuccess()) {
                         root.error(result.getMessage());
+                    }
+                    try {
+                        Map<String, Object> detail = new LinkedHashMap<>();
+                        detail.put("input", input == null ? "" : input);
+                        detail.put("output", result == null || result.getMessage() == null ? "" : result.getMessage());
+                        detail.put("success", result != null && result.isSuccess());
+                        detail.put("outputMap", result == null || result.getOutput() == null ? Map.of() : result.getOutput());
+                        root.detail(detail);
+                    } catch (RuntimeException ignored) {
                     }
                     publish("agent.run.completed", traceId, sessionId, null);
                 }

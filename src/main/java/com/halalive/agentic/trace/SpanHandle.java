@@ -68,6 +68,12 @@ public final class SpanHandle implements AutoCloseable {
         return this;
     }
 
+    /** 记录该 span 的执行明细（仅 trace 开启明细采集时落库）。 */
+    public SpanHandle detail(java.util.Map<String, Object> payload) {
+        scope.capture(spanId, kind, name, payload);
+        return this;
+    }
+
     public String spanId() {
         return spanId;
     }

@@ -175,10 +175,24 @@ public final class ToolCallEngine implements AgentEngine {
             if (toolSpan != null && !result.isSuccess()) {
                 toolSpan.error(result.getErrorMessage());
             }
+            if (toolSpan != null) {
+                java.util.Map<String, Object> d = new java.util.LinkedHashMap<>();
+                d.put("arguments", call.arguments());
+                java.util.Map<String, Object> r = new java.util.LinkedHashMap<>();
+                r.put("success", result.isSuccess());
+                r.put("data", result.getData());
+                r.put("error", result.getErrorMessage());
+                d.put("result", r);
+                toolSpan.detail(d);
+            }
             return result;
         } catch (RuntimeException e) {
             if (toolSpan != null) {
                 toolSpan.error(e);
+                java.util.Map<String, Object> d = new java.util.LinkedHashMap<>();
+                d.put("arguments", call.arguments());
+                d.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+                toolSpan.detail(d);
             }
             throw e;
         } finally {

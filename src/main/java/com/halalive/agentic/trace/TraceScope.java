@@ -7,6 +7,7 @@ import com.halalive.agentic.agent.AgentContext;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 
@@ -24,20 +25,48 @@ public final class TraceScope {
     private final String traceId;
     private final SpanRecorder recorder;
     private final boolean sampled;
+    private final DetailRecorder detailRecorder;
+    private final boolean detailEnabled;
     private final ThreadLocal<Deque<String>> spanStack = ThreadLocal.withInitial(ArrayDeque::new);
     private volatile String rootSpanId;
 
     private TraceScope(String traceId, SpanRecorder recorder, boolean sampled) {
+        this(traceId, recorder, sampled, null, false);
+    }
+
+    private TraceScope(String traceId, SpanRecorder recorder, boolean sampled,
+                       DetailRecorder detailRecorder, boolean detailEnabled) {
         this.traceId = traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
         this.recorder = recorder == null ? SpanRecorder.noop() : recorder;
         this.sampled = sampled;
+        this.detailRecorder = detailRecorder == null ? DetailRecorder.noop() : detailRecorder;
+        this.detailEnabled = detailEnabled;
     }
 
     /** 新建并在当前线程激活。结束时调用方负责 restore（见 TracingEngine）。 */
     public static TraceScope start(String traceId, SpanRecorder recorder, boolean sampled) {
-        TraceScope scope = new TraceScope(traceId, recorder, sampled);
+        return start(traceId, recorder, sampled, null, false);
+    }
+
+    /** 带明细采集开关的重载。 */
+    public static TraceScope start(String traceId, SpanRecorder recorder, boolean sampled,
+                                   DetailRecorder detailRecorder, boolean detailEnabled) {
+        TraceScope scope = new TraceScope(traceId, recorder, sampled, detailRecorder, detailEnabled);
         CURRENT.set(scope);
         return scope;
+    }
+
+    /** 采集一条 span 明细（仅 detailEnabled 时生效；脱敏/截断；异常吞掉）。 */
+    void capture(String spanId, TraceSpan.Kind kind, String name, Map<String, Object> payload) {
+        if (!detailEnabled) {
+            return;
+        }
+        try {
+            detailRecorder.record(new TraceDetail(traceId, spanId, kind == null ? null : kind.name(), name,
+                    DetailSanitizer.sanitize(payload), System.currentTimeMillis()));
+        } catch (RuntimeException ignored) {
+            // 明细失败不影响执行
+        }
     }
 
     public static TraceScope current() {

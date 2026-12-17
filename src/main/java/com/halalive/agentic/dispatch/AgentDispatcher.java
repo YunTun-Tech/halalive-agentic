@@ -57,11 +57,13 @@ public class AgentDispatcher {
     private final com.halalive.agentic.trace.SpanRecorder spanRecorder;
     private final com.halalive.agentic.trace.TraceSampler traceSampler;
     private final com.halalive.agentic.event.AgentEventBus eventBus;
+    private final com.halalive.agentic.trace.DetailRecorder detailRecorder;
+    private final boolean detailEnabled;
 
     public AgentDispatcher(BlueprintRegistry registry, LlmClient llm) {
         this(registry, llm, null, null,
                 com.halalive.agentic.trace.SpanRecorder.noop(),
-                com.halalive.agentic.trace.TraceSampler.always(), null);
+                com.halalive.agentic.trace.TraceSampler.always(), null, null, false);
     }
 
     public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
@@ -70,6 +72,17 @@ public class AgentDispatcher {
                            com.halalive.agentic.trace.SpanRecorder spanRecorder,
                            com.halalive.agentic.trace.TraceSampler traceSampler,
                            com.halalive.agentic.event.AgentEventBus eventBus) {
+        this(registry, llm, metricsSink, traceRecorder, spanRecorder, traceSampler, eventBus, null, false);
+    }
+
+    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
+                           com.halalive.agentic.observe.MetricsSink metricsSink,
+                           com.halalive.agentic.trace.TraceRecorder traceRecorder,
+                           com.halalive.agentic.trace.SpanRecorder spanRecorder,
+                           com.halalive.agentic.trace.TraceSampler traceSampler,
+                           com.halalive.agentic.event.AgentEventBus eventBus,
+                           com.halalive.agentic.trace.DetailRecorder detailRecorder,
+                           boolean detailEnabled) {
         this.registry = registry;
         this.llm = llm;
         this.metricsSink = metricsSink;
@@ -77,6 +90,8 @@ public class AgentDispatcher {
         this.spanRecorder = spanRecorder;
         this.traceSampler = traceSampler;
         this.eventBus = eventBus;
+        this.detailRecorder = detailRecorder;
+        this.detailEnabled = detailEnabled;
     }
 
     /** 是否已注册该智能体。 */
@@ -96,7 +111,7 @@ public class AgentDispatcher {
             return null;
         }
         return new BusinessAgent(blueprint.get(), llm, null, metricsSink, traceRecorder,
-                spanRecorder, traceSampler, eventBus);
+                spanRecorder, traceSampler, eventBus, detailRecorder, detailEnabled);
     }
 
     /** 执行一次；input 作为这次任务的入参。 */
