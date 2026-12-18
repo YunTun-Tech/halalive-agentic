@@ -46,7 +46,7 @@ implements Tool {
 
     @Override
     public CompletableFuture<ToolResult> execute(ToolInput input) {
-        return CompletableFuture.supplyAsync(() -> {
+        return WebToolExecutors.supply(() -> {
             Map<String, Object> args = input.getArguments();
             String query = WebSearchTool.normQuery(args.get("query"));
             if (query.isEmpty()) {

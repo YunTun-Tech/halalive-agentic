@@ -4,10 +4,12 @@ import com.halalive.agentic.web.api.PageReader;
 import com.halalive.agentic.web.api.WebSearchException;
 import com.halalive.agentic.web.service.FetchStats;
 import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.PlaywrightException;
+import com.microsoft.playwright.options.LoadState;
 import com.microsoft.playwright.options.WaitUntilState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +44,7 @@ public class PlaywrightPageReader implements PageReader {
     private final long settleMillis;
     private final String executablePath;
     private final String channel;
+    private final boolean ignoreHttpsErrors;
 
     public PlaywrightPageReader(
             @Value("${agentic.playwright.enabled:true}") boolean enabled,
@@ -49,13 +52,15 @@ public class PlaywrightPageReader implements PageReader {
             @Value("${agentic.playwright.load-timeout-seconds:30}") int loadTimeoutSeconds,
             @Value("${agentic.playwright.settle-millis:1500}") long settleMillis,
             @Value("${agentic.playwright.executable-path:}") String executablePath,
-            @Value("${agentic.playwright.channel:}") String channel) {
+            @Value("${agentic.playwright.channel:}") String channel,
+            @Value("${agentic.playwright.ignore-https-errors:true}") boolean ignoreHttpsErrors) {
         this.enabled = enabled;
         this.headless = headless;
         this.loadTimeoutSeconds = loadTimeoutSeconds;
         this.settleMillis = settleMillis;
         this.executablePath = executablePath == null ? "" : executablePath.trim();
         this.channel = channel == null ? "" : channel.trim();
+        this.ignoreHttpsErrors = ignoreHttpsErrors;
     }
 
     @Override
@@ -79,7 +84,9 @@ public class PlaywrightPageReader implements PageReader {
             throw new WebSearchException(0, "拒绝抓取内网/保留地址：" + url, false);
         }
         long start = System.currentTimeMillis();
-        log.debug("[FETCH-PLAYWRIGHT] 开始兜底抓取 url={}（headless={}）", url, headless);
+        // 锚点 fragment（如 xxx.pdf#page=16 / #section）对导航无意义，去掉；hash 路由（#/、#!/）保留
+        String target = stripAnchorFragment(url);
+        log.debug("[FETCH-PLAYWRIGHT] 开始兜底抓取 url={}（headless={}）", target, headless);
         try (Playwright playwright = Playwright.create()) {
             BrowserType.LaunchOptions launch = new BrowserType.LaunchOptions().setHeadless(headless);
             List<String> args = new ArrayList<>();
@@ -95,11 +102,31 @@ public class PlaywrightPageReader implements PageReader {
             }
             Browser browser = playwright.chromium().launch(launch);
             try {
-                Page page = browser.newPage();
+                Browser.NewContextOptions ctxOpts = new Browser.NewContextOptions()
+                        .setIgnoreHTTPSErrors(ignoreHttpsErrors);
+                BrowserContext context = browser.newContext(ctxOpts);
+                Page page = context.newPage();
                 page.setDefaultTimeout(loadTimeoutSeconds * 1000.0);
-                page.navigate(url, new Page.NavigateOptions()
-                        .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                        .setTimeout(loadTimeoutSeconds * 1000.0));
+                try {
+                    page.navigate(target, new Page.NavigateOptions()
+                            .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
+                            .setTimeout(loadTimeoutSeconds * 1000.0));
+                } catch (PlaywrightException navErr) {
+                    // ERR_ABORTED（重定向/下载触发/锚点导航）页面往往已经有内容：不当失败，继续取正文
+                    String msg = navErr.getMessage() == null ? "" : navErr.getMessage();
+                    if (!msg.contains("ERR_ABORTED")) {
+                        throw navErr;
+                    }
+                    log.debug("[FETCH-PLAYWRIGHT] navigate ERR_ABORTED，继续读当前页面 url={}", target);
+                }
+                // DOMContentLoaded 后再等一次 networkidle（短超时兜底），比单等 DOM 更稳；超时就继续
+                try {
+                    long idleMs = Math.min(5000L, Math.max(1000L, loadTimeoutSeconds * 1000L / 3));
+                    page.waitForLoadState(LoadState.NETWORKIDLE,
+                            new Page.WaitForLoadStateOptions().setTimeout(idleMs));
+                } catch (Exception ignored) {
+                    // networkidle 等不到（长轮询/广告）不是错误
+                }
                 if (settleMillis > 0) {
                     page.waitForTimeout(settleMillis);
                 }
@@ -136,6 +163,16 @@ public class PlaywrightPageReader implements PageReader {
                     url, e.toString(), System.currentTimeMillis() - start);
             throw new WebSearchException(0, "Playwright 抓取失败：" + firstLine(e.getMessage()), false);
         }
+    }
+
+    /** 去掉锚点 fragment；hash 路由（#/path、#!/path）保留。 */
+    static String stripAnchorFragment(String url) {
+        if (url == null) return url;
+        int i = url.indexOf('#');
+        if (i < 0) return url;
+        String frag = url.substring(i + 1);
+        if (frag.startsWith("/") || frag.startsWith("!/")) return url;
+        return url.substring(0, i);
     }
 
     private static String firstLine(String msg) {

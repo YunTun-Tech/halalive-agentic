@@ -112,6 +112,8 @@ public class WebResearchService {
         }
         LinkedHashSet<String> seenDomain = new LinkedHashSet<String>();
         int budget = readTop;
+        // 单次 web_search_read 的读正文阶段总预算，避免多页累加超过引擎工具超时（60s）导致整次调用失败
+        long readDeadline = System.currentTimeMillis() + readBudgetMs();
         for (Map<String, Object> row : rows) {
             String inlineText = WebResearchService.str(row.remove("_inline"));
             row.put("read", WebResearchService.skipped("\u672a\u8981\u6c42\u8bfb\u53d6"));
@@ -132,6 +134,11 @@ public class WebResearchService {
                 continue;
             }
             if (stats.contentChars >= 18000) {
+                ++stats.skipped;
+                continue;
+            }
+            if (System.currentTimeMillis() > readDeadline) {
+                row.put("read", WebResearchService.skipped("读取时间预算用尽，改用摘要"));
                 ++stats.skipped;
                 continue;
             }
@@ -217,6 +224,17 @@ public class WebResearchService {
         r.put("chars", body == null ? 0 : body.length());
         r.put("content", body);
         row.put("read", r);
+    }
+
+    private static long readBudgetMs() {
+        String v = System.getProperty("agentic.web.search.read-budget-ms", System.getenv("AGENTIC_WEB_SEARCH_READ_BUDGET_MS"));
+        if (v != null && !v.isBlank()) {
+            try {
+                return Math.max(3000L, Long.parseLong(v.trim()));
+            } catch (Exception ignored) {
+            }
+        }
+        return 25000L;
     }
 
     public static int fetchCount(int wanted) {

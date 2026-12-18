@@ -24,11 +24,12 @@ public class WebFetchTool implements Tool {
 
     private static final Logger log = LoggerFactory.getLogger(WebFetchTool.class);
     private static final int CONTENT_MAX = 8000;
-    private static final int MAX_PAGES_PER_HOST = 3;
+    private static final int MAX_PAGES_PER_HOST = intProp("agentic.web.fetch.max-pages-per-host", "AGENTIC_WEB_FETCH_MAX_PAGES_PER_HOST", 8);
     private static final long CACHE_TTL_MS = 600000L;
     private static final Map<String, Map<String, Object>> PAGE_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> URL_FETCHED_AT = new ConcurrentHashMap<>();
     private static final Map<String, Integer> HOST_HITS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> HOST_WINDOW_START = new ConcurrentHashMap<>();
     private static final Map<String, Long> FAILED_URLS = new ConcurrentHashMap<>();
     private final PageReader reader;
 
@@ -49,7 +50,7 @@ public class WebFetchTool implements Tool {
 
     @Override
     public CompletableFuture<ToolResult> execute(ToolInput input) {
-        return CompletableFuture.supplyAsync(() -> {
+        return WebToolExecutors.supply(() -> {
             Object raw = input.getArguments().get("url");
             String url = raw == null ? "" : String.valueOf(raw).trim();
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -67,7 +68,15 @@ public class WebFetchTool implements Tool {
                 out.put("cached", true);
                 return ok(input, out);
             }
-            int hits = HOST_HITS.merge(host, 1, Integer::sum);
+            int hits;
+            synchronized (HOST_HITS) {
+                Long winStart = HOST_WINDOW_START.get(host);
+                if (winStart == null || now - winStart >= CACHE_TTL_MS) {
+                    HOST_WINDOW_START.put(host, now);
+                    HOST_HITS.put(host, 0);
+                }
+                hits = HOST_HITS.merge(host, 1, Integer::sum);
+            }
             if (hits > MAX_PAGES_PER_HOST) {
                 return fail(input, "该域名 10 分钟内已抓 " + MAX_PAGES_PER_HOST + " 个页面（" + host + "），先用手上已抓到的内容判断；资料够就直接保存，不够再换别的来源。");
             }
@@ -136,6 +145,17 @@ public class WebFetchTool implements Tool {
 
     private static ToolResult fail(ToolInput input, String message) {
         return ToolResult.builder().invocationId(input.getInvocationId()).success(false).errorMessage(message).build();
+    }
+
+    private static int intProp(String prop, String env, int def) {
+        String v = System.getProperty(prop, System.getenv(env));
+        if (v != null && !v.isBlank()) {
+            try {
+                return Math.max(1, Math.min(100, Integer.parseInt(v.trim())));
+            } catch (Exception ignored) {
+            }
+        }
+        return def;
     }
 
     private static String hostOf(String url) {

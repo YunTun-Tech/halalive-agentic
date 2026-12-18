@@ -65,7 +65,7 @@ public class DeepSeekResearchTool implements Tool {
             @Value("${agentic.web.search.max-per-task:12}") int maxPerTask,
             @Value("${agentic.web.budget.window-ms:900000}") long windowMs) {
         this.rest = builder.setConnectTimeout(Duration.ofSeconds(5))
-                .setReadTimeout(Duration.ofSeconds(240))
+                .setReadTimeout(Duration.ofSeconds(researchTimeoutSeconds()))
                 .build();
         this.objectMapper = objectMapper;
         this.secretSource = secretSource;
@@ -105,7 +105,7 @@ public class DeepSeekResearchTool implements Tool {
 
     @Override
     public CompletableFuture<ToolResult> execute(ToolInput input) {
-        return CompletableFuture.supplyAsync(() -> {
+        return WebToolExecutors.supply(() -> {
             Map<String, Object> args = input.getArguments();
             String question = str(args.get("question"));
             if (question == null || question.isBlank()) {
@@ -131,9 +131,26 @@ public class DeepSeekResearchTool implements Tool {
                         + (e.isRetryable() ? "（可稍后重试一次）" : "（检查问题写法或稍后再试）"));
             } catch (Exception e) {
                 log.warn("[TOOL-DEEPSEEK-RESEARCH] failed: {}", e.toString());
-                return fail(input, "研究失败：" + e.getMessage());
+                String msg = e.getMessage() == null ? "" : e.getMessage();
+                String cls = e.getClass().getName();
+                if (cls.contains("Timeout") || msg.contains("timed out") || msg.contains("Read timed out") || msg.contains("SocketTimeout")) {
+                    return fail(input, "联网研究超时（" + researchTimeoutSeconds() + "s）：问题范围太大或服务端联网慢。请缩小问题/分次查，或改用 web_search_read（返回更快）。");
+                }
+                return fail(input, "研究失败：" + msg);
             }
         });
+    }
+
+    private static int researchTimeoutSeconds() {
+        String v = System.getProperty("agentic.web.research-timeout-seconds",
+                System.getenv("AGENTIC_WEB_RESEARCH_TIMEOUT_SECONDS"));
+        if (v != null && !v.isBlank()) {
+            try {
+                return Math.max(10, Math.min(300, Integer.parseInt(v.trim())));
+            } catch (Exception ignored) {
+            }
+        }
+        return 45;
     }
 
     private ToolResult research(ToolInput input, String question, boolean search, boolean readUrl, boolean thinking, boolean title) {

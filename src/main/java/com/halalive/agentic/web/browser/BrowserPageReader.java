@@ -79,11 +79,13 @@ public class BrowserPageReader implements PageReader {
         }
         ChromeDriver driver = null;
         long start = System.currentTimeMillis();
-        log.debug("[FETCH-BROWSER] 开始兜底抓取 url={}（headless={}）", url, headless);
+        // 锚点 fragment（#section / #page=16）去掉；hash 路由保留
+        String target = PlaywrightPageReader.stripAnchorFragment(url);
+        log.debug("[FETCH-BROWSER] 开始兜底抓取 url={}（headless={}）", target, headless);
         try {
             driver = newDriver();
             driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(loadTimeoutSeconds));
-            driver.get(url);
+            driver.get(target);
             // 等 JS 渲染稳定
             if (settleMillis > 0) {
                 try {
@@ -108,7 +110,9 @@ public class BrowserPageReader implements PageReader {
         } catch (Exception e) {
             FetchStats.record(FetchStats.BROWSER, false, false, System.currentTimeMillis() - start);
             log.warn("[FETCH-BROWSER] 失败 url={} {} 耗时={}ms", url, e.toString(), System.currentTimeMillis() - start);
-            throw new WebSearchException(0, "浏览器抓取失败：" + e.getMessage(), false);
+            String raw = e.getMessage() == null ? "" : e.getMessage();
+            String concise = conciseReason(raw);
+            throw new WebSearchException(0, concise != null ? concise : ("浏览器抓取失败：" + firstLine(raw)), false);
         } finally {
             if (driver != null) {
                 try {
@@ -119,11 +123,62 @@ public class BrowserPageReader implements PageReader {
         }
     }
 
+    /** 把 Selenium 整段 session/driver dump 收成一句可读原因，并提示换来源 */
+    private static String conciseReason(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        String[][] map = {
+                {"ERR_NAME_NOT_RESOLVED", "域名无法解析（ERR_NAME_NOT_RESOLVED），站点可能已下线或地址写错；该页面抓不了，换一个来源"},
+                {"ERR_CONNECTION_REFUSED", "连接被拒绝（ERR_CONNECTION_REFUSED）；该页面抓不了，换一个来源"},
+                {"ERR_CONNECTION_TIMED_OUT", "连接超时（ERR_CONNECTION_TIMED_OUT）；该页面抓不了，换一个来源"},
+                {"ERR_TIMED_OUT", "连接超时（ERR_TIMED_OUT）；该页面抓不了，换一个来源"},
+                {"ERR_CERT_", "证书校验失败；该页面抓不了，换一个来源"},
+                {"ERR_TOO_MANY_REDIRECTS", "重定向过多；该页面抓不了，换一个来源"},
+                {"ERR_ABORTED", "页面加载被中断（ERR_ABORTED）；该页面抓不了，换一个来源"},
+                {"ERR_INTERNET_DISCONNECTED", "网络不可达（ERR_INTERNET_DISCONNECTED）；请检查网络或换一个来源"},
+                {"ERR_BLOCKED_BY_CLIENT", "被浏览器拦截（ERR_BLOCKED_BY_CLIENT）；该页面抓不了，换一个来源"}
+        };
+        for (String[] kv : map) {
+            if (raw.contains(kv[0])) {
+                return kv[1];
+            }
+        }
+        return null;
+    }
+
+    private static String firstLine(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        int idx = raw.indexOf("\n");
+        String s = idx >= 0 ? raw.substring(0, idx) : raw;
+        int cut = s.indexOf(" (Session info");
+        if (cut > 0) {
+            s = s.substring(0, cut);
+        }
+        return s.length() > 300 ? s.substring(0, 300) + "…" : s;
+    }
+
     private ChromeDriver newDriver() {
         // 强制关闭 Selenium Manager 联网更新：内网服务器无外网时，让它别尝试联网下载 chromedriver
         // （否则报 "error decoding response body / code 65"，每次还白等 300s）
         System.setProperty("SE_OFFLINE", "true");
+        // Selenium 与 Chromium 的 CDP 版本对不上时 CdpVersionFinder 会用 JUL 刷屏
+        // （"Unable to find CDP implementation matching 159"），这里压到 SEVERE 只留错误
+        try {
+            java.util.logging.Logger.getLogger("org.openqa.selenium.devtools.CdpVersionFinder")
+                    .setLevel(java.util.logging.Level.SEVERE);
+            java.util.logging.Logger.getLogger("org.openqa.selenium.devtools")
+                    .setLevel(java.util.logging.Level.SEVERE);
+        } catch (Exception ignored) {
+        }
         ChromeOptions opts = new ChromeOptions();
+        // 证书 CN 不匹配的站点（如 gulfcryo.ae）：抓取器忽略 HTTPS 证书错误，别整站标成不可抓
+        try {
+            opts.setAcceptInsecureCerts(true);
+        } catch (Exception ignored) {
+        }
         if (headless) {
             opts.addArguments("--headless=new");
         }
