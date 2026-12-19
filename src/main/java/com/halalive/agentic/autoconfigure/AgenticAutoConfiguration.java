@@ -115,6 +115,7 @@ public class AgenticAutoConfiguration {
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.TraceSampler> traceSampler,
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.event.AgentEventBus> eventBus,
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.DetailRecorder> detailRecorder,
+            org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.dispatch.MemoryModulesProvider> memoryProvider,
             AgenticProperties properties) {
         providers.orderedStream().forEach(p -> {
             try {
@@ -125,9 +126,13 @@ public class AgenticAutoConfiguration {
         });
         log.info("[agentic] agents: {}", blueprintRegistry.list().stream()
                 .map(com.halalive.agentic.blueprint.AgentBlueprint::id).toList());
+        com.halalive.agentic.dispatch.MemoryModulesProvider mem = memoryProvider.getIfAvailable();
+        if (mem != null) {
+            log.info("[agentic] memory modules provider: {}", mem.getClass().getSimpleName());
+        }
         return new com.halalive.agentic.dispatch.AgentDispatcher(blueprintRegistry, llm,
                 metricsSink.getIfAvailable(), traceRecorder.getIfAvailable(), spanRecorder.getIfAvailable(),
                 traceSampler.getIfAvailable(), eventBus.getIfAvailable(),
-                detailRecorder.getIfAvailable(), properties.getTrace().isDetailEnabled());
+                detailRecorder.getIfAvailable(), properties.getTrace().isDetailEnabled(), mem);
     }
 }

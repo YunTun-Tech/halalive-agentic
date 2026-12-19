@@ -62,6 +62,14 @@ public final class SessionMemoryBridge {
     public static final String KEY_BLOCK = "memory.block";
     /** 写出：本轮注入条数 */
     public static final String KEY_LOADED = "memory.loaded";
+    /**
+     * extensions 键：是否从会话历史抽取记忆（默认 true）。
+     *
+     * <p>任务型入口（批量写稿 / 背调 / 拆解）把整个任务参数 JSON 当 user 发言塞进历史，
+     * 规则抽取器会把 channel=EMAIL、language=en 抽成客户偏好，每次执行新写一条垃圾记忆；
+     * 这类入口显式置 {@code false} 关掉抽取（读取仍照常）。</p>
+     */
+    public static final String KEY_EXTRACT = "memory.extract";
 
     private static final Map<MemorySemanticType, Integer> IMPORTANCE = Map.of(
             MemorySemanticType.RULE, 950,
@@ -157,6 +165,13 @@ public final class SessionMemoryBridge {
      * @return 本轮抽出的候选（已入 outbox 或已落库）
      */
     public List<MemoryCandidate> afterTurn(Session session) {
+        if (!extractEnabled(session)) {
+            if (log.isDebugEnabled()) {
+                log.debug("[MEM] extract disabled space={} scope={}",
+                        space(session), scopePath(session).value());
+            }
+            return List.of();
+        }
         List<MemoryCandidate> candidates = extractor.extract(space(session), turns(session));
         if (log.isDebugEnabled()) {
             log.debug("[MEM] write space={} candidates={}", space(session), candidates.size());
@@ -322,6 +337,19 @@ public final class SessionMemoryBridge {
     public String lang(Session session) {
         Object v = session.getExtensions() == null ? null : session.getExtensions().get(KEY_LANG);
         return v == null ? "" : v.toString();
+    }
+
+    /** 是否允许从会话历史抽取记忆：未配置默认开；false / "false" / "0" 关。 */
+    private boolean extractEnabled(Session session) {
+        Object v = session.getExtensions() == null ? null : session.getExtensions().get(KEY_EXTRACT);
+        if (v == null) {
+            return true;
+        }
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        String s = v.toString().trim();
+        return !("false".equalsIgnoreCase(s) || "0".equals(s));
     }
 
     /** 作用域：extensions 里配了就用；否则退化为 /agent:<id>。 */

@@ -59,6 +59,8 @@ public class AgentDispatcher {
     private final com.halalive.agentic.event.AgentEventBus eventBus;
     private final com.halalive.agentic.trace.DetailRecorder detailRecorder;
     private final boolean detailEnabled;
+    /** 记忆供给器：null = 沿用 BusinessAgent 的进程内默认实现。 */
+    private final MemoryModulesProvider memoryProvider;
 
     public AgentDispatcher(BlueprintRegistry registry, LlmClient llm) {
         this(registry, llm, null, null,
@@ -83,6 +85,23 @@ public class AgentDispatcher {
                            com.halalive.agentic.event.AgentEventBus eventBus,
                            com.halalive.agentic.trace.DetailRecorder detailRecorder,
                            boolean detailEnabled) {
+        this(registry, llm, metricsSink, traceRecorder, spanRecorder, traceSampler, eventBus,
+                detailRecorder, detailEnabled, null);
+    }
+
+    /**
+     * @param memoryProvider 记忆供给器；null = 每次执行创建进程内记忆（旧行为）。
+     *                       传入时由 BusinessAgent 负责 close（含 flush 落库）。
+     */
+    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
+                           com.halalive.agentic.observe.MetricsSink metricsSink,
+                           com.halalive.agentic.trace.TraceRecorder traceRecorder,
+                           com.halalive.agentic.trace.SpanRecorder spanRecorder,
+                           com.halalive.agentic.trace.TraceSampler traceSampler,
+                           com.halalive.agentic.event.AgentEventBus eventBus,
+                           com.halalive.agentic.trace.DetailRecorder detailRecorder,
+                           boolean detailEnabled,
+                           MemoryModulesProvider memoryProvider) {
         this.registry = registry;
         this.llm = llm;
         this.metricsSink = metricsSink;
@@ -92,6 +111,7 @@ public class AgentDispatcher {
         this.eventBus = eventBus;
         this.detailRecorder = detailRecorder;
         this.detailEnabled = detailEnabled;
+        this.memoryProvider = memoryProvider;
     }
 
     /** 是否已注册该智能体。 */
@@ -110,7 +130,16 @@ public class AgentDispatcher {
             log.warn(LOG_TAG + " Unregistered agentType='{}'. Registered: {}", agentType, registeredTypes());
             return null;
         }
-        return new BusinessAgent(blueprint.get(), llm, null, metricsSink, traceRecorder,
+        com.halalive.agentic.memory.runtime.MemoryModules modules = null;
+        if (memoryProvider != null) {
+            try {
+                modules = memoryProvider.modulesFor(blueprint.get());
+            } catch (RuntimeException e) {
+                log.warn(LOG_TAG + " memory provider failed for '{}', fallback to in-memory: {}",
+                        agentType, e.getMessage());
+            }
+        }
+        return new BusinessAgent(blueprint.get(), llm, modules, metricsSink, traceRecorder,
                 spanRecorder, traceSampler, eventBus, detailRecorder, detailEnabled);
     }
 
@@ -138,9 +167,31 @@ public class AgentDispatcher {
             if (agent.blueprint().stopCondition() != null) {
                 ext.put(com.halalive.agentic.orchestration.StopCondition.KEY, agent.blueprint().stopCondition());
             }
+            // 记忆需要 Session 才生效（ReAct/ToolCall 里 memoryBridge 依赖 ctx.session）。
+            // 调用方没给会话时补一个 transient 会话，并把作用域固定到蓝图 id，
+            // 避免缺省落到带随机实例后缀的 /agent:<type>:<instance> 导致跨执行命中不到。
+            com.halalive.agentic.session.Session session =
+                    com.halalive.agentic.session.Session.builder()
+                            .id(com.halalive.agentic.session.SessionId.of("session-" + taskId))
+                            .agentId(com.halalive.agentic.agent.AgentId.of(agentType, taskId))
+                            .state(com.halalive.agentic.agent.AgentState.IDLE)
+                            .extensions(new java.util.HashMap<>(ext))
+                            .createdAt(java.time.Instant.now())
+                            .updatedAt(java.time.Instant.now())
+                            .build();
+            java.util.Map<String, Object> memExt = session.getExtensions();
+            com.halalive.agentic.blueprint.AgentBlueprint bp = agent.blueprint();
+            memExt.putIfAbsent(com.halalive.agentic.session.SessionMemoryBridge.KEY_SPACE,
+                    com.halalive.agentic.memory.model.MemorySpaces.normalize(bp.space()));
+            if (bp.id() != null && !bp.id().isBlank()) {
+                // 带上 GLOBAL/租户前缀，祖先路径 IN 查询才能命中 /g:halalive 与 /g:halalive/t:<tenant> 的规则/词表
+                memExt.putIfAbsent(com.halalive.agentic.session.SessionMemoryBridge.KEY_SCOPE,
+                        "/g:halalive/t:" + bp.tenantId() + "/agent:" + bp.id());
+            }
             AgentContext ctx = AgentContext.builder()
                     .taskId(taskId)
                     .input(input != null ? input : Map.of())
+                    .session(session)
                     .toolRegistry(agent.tools())
                     .extensions(ext)
                     .build();

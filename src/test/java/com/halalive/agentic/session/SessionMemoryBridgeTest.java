@@ -88,6 +88,24 @@ class SessionMemoryBridgeTest {
     }
 
     @Test
+    void taskSessionWithExtractDisabledWritesNothing() {
+        // 任务型入口：入参是任务 JSON（含 channel: EMAIL），不是客户发言 → 必须关抽取，否则每跑一次写一条垃圾偏好
+        Session session = Session.builder()
+                .extensions(Map.of(
+                        SessionMemoryBridge.KEY_SCOPE, "/g:halalive/t:1/cust:42",
+                        SessionMemoryBridge.KEY_SPACE, "crm",
+                        SessionMemoryBridge.KEY_EXTRACT, "false"))
+                .build();
+        session.addMessage(Session.Message.builder()
+                .role("user").content("{\"userId\":42,\"channel\":\"EMAIL\",\"language\":\"en\"}")
+                .timestamp(Instant.now()).build());
+
+        assertTrue(bridge.afterTurn(session).isEmpty());
+        assertEquals(0, bridge.onSessionEnd(session));
+        assertEquals(0, store.size());
+    }
+
+    @Test
     void managerSearchSeesPersistedMemory() {
         Session session = Session.builder()
                 .extensions(Map.of(SessionMemoryBridge.KEY_SPACE, "cs"))
