@@ -169,9 +169,8 @@ public abstract class PromptFunctionCallingModel implements FunctionCallingModel
     /** 解析失败的完整原文落盘（追加），便于复现；目录可用 -Dagentic.llm.toolcall-fail-dir 指定。 */
     protected void dumpRawToolCallFailure(String raw) {
         try {
-            // 与 logback 同一个目录（logging.file.path，application*.yml 配 ./log）；
-            // logging.file.path 是 Spring 配置、不在 JVM system property 里，回退默认必须写 log 而不是 logs，
-            // 否则会在同级再建一个 logs/ 目录。
+            // 与 logback 同一个目录（logging.file.path，application*.yml 统一配 ./logs）；
+            // logging.file.path 是 Spring 配置、不在 JVM system property 里，回退默认也写 logs，保持只有一个日志目录。
             String dir = System.getProperty("agentic.llm.toolcall-fail-dir",
                     System.getProperty("logging.file.path", failureDumpDir()));
             Path d = Paths.get(dir);
@@ -187,6 +186,6 @@ public abstract class PromptFunctionCallingModel implements FunctionCallingModel
 
     /** 失败原文落盘目录（未配系统属性时）。 */
     protected String failureDumpDir() {
-        return "log";
+        return "logs";
     }
 }

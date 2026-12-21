@@ -22,7 +22,7 @@
 - 能力声明：`callingMode()` 返回 `NATIVE_TOOLS`（默认，请求帧直传 `tools`）或 `PROMPT_EMULATED`（工具清单渲染进 prompt）。
 - 纯文本供应商适配：继承 `PromptFunctionCallingModel`，只实现
   `protected Completion invoke(Invocation inv)`（拿到 model / systemPrompt / userInput / maxTokens / withTools 返回 content + tokens）；
-  render → 解析 → 纠错重试（1 次）→ 解析失败原文落盘（`log/llm-toolcall-fail.log`，可用 `-Dagentic.llm.toolcall-fail-dir` 改目录）
+  render → 解析 → 纠错重试（1 次）→ 解析失败原文落盘（`logs/llm-toolcall-fail.log`，可用 `-Dagentic.llm.toolcall-fail-dir` 改目录）
   全部由基类负责。构造参数决定 `toolCallMaxTokens` / `retryMaxTokens`（默认 16384 / 16384；扫描端可用 4096 / 16384）。
 - 解析器：`ToolCallTextCodec.renderTools / extractToolCallBlocks / parseToolCalls / looksLikeToolCallAttempt`，
   JSON 语法修复 `ToolCallJsonRepair.repair`。
@@ -80,7 +80,7 @@
 | 告警 | 同 logger 的 WARN：`{protocol,level:"WARN",op,traceId,message}`（`tool_call_parse` / `corrective_retry` 等），同时进 error.log | `[protocol=function_calling] {"protocol":"function_calling","level":"WARN","op":"tool_call_parse","traceId":"...","message":"..."}` |
 
 - 写入点（**每笔 LLM 调用都打**）：模型层 `PromptFunctionCallingModel.complete` / `OpenAiLlmClient.complete`、`completeStream`（原生与文本模拟，含直连引擎/裁判/客服，不依赖 BusinessAgent 包装）；历史/自定义 `LlmClient` 实现由 `TracingLlmClient` 兜底补打（对标准实现不重复打）；工具 `ObservedTool`（tool_calling/mcp，按 metadata `mcp.server` 归 mcp）；A2A `ProtocolLog.a2a`；告警 `ProtocolLog.warn`。
-- 解析失败原文仍单独追加到 `log/llm-toolcall-fail.log`。
+- 解析失败原文仍单独追加到 `logs/llm-toolcall-fail.log`。
 
 ### 4.2 追踪（trace span 属性）
 
