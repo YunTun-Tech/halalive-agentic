@@ -56,6 +56,12 @@ public final class ObservedTool implements Tool {
         return delegate.getDefinition();
     }
 
+    /** 透传 @AgenticTool 注解补齐后的定义（否则 displayName/displayDescription 会丢）。 */
+    @Override
+    public ToolDefinition getResolvedDefinition() {
+        return delegate.getResolvedDefinition();
+    }
+
     @Override
     public ToolEligibility getEligibility() {
         return delegate.getEligibility();

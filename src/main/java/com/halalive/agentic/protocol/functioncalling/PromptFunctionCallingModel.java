@@ -34,7 +34,7 @@ import java.util.List;
  * </pre>
  *
  * <p>{@link Invocation#maxTokens()} 为 0 表示沿用供应商标配；工具调用轮次与纠错重试按构造时配置抬高上限。
- * 工具调用解析失败的完整原文追加落盘到 {@link #failureDumpDir()} 下的 {@code llm-toolcall-fail.log}。</p>
+ * 工具调用解析失败的完整原文追加落盘到 {@link #failureDumpDir()} 下的 {@code protocol-toolcall-fail.log}。</p>
  *
  * @author devon
  */
@@ -175,7 +175,7 @@ public abstract class PromptFunctionCallingModel implements FunctionCallingModel
                     System.getProperty("logging.file.path", failureDumpDir()));
             Path d = Paths.get(dir);
             Files.createDirectories(d);
-            Path f = d.resolve("llm-toolcall-fail.log");
+            Path f = d.resolve("protocol-toolcall-fail.log");
             String rec = "===== " + LocalDateTime.now() + " (" + raw.length() + " chars) =====\n" + raw + "\n\n";
             Files.write(f, rec.getBytes(StandardCharsets.UTF_8),
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
