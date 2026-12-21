@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.capability.ToolDefinition;
 import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
+import com.halalive.agentic.protocol.functioncalling.PromptFunctionCallingModel;
+import com.halalive.agentic.trace.TracingLlmClient;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.halalive.agentic.trace.TraceScope;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -126,5 +129,40 @@ class ProtocolLogTest {
         ToolDefinition local = ToolDefinition.builder().name("t").build();
         assertEquals(ProtocolLog.MCP, ProtocolLog.protocolOf(mcp));
         assertEquals(ProtocolLog.TOOL_CALLING, ProtocolLog.protocolOf(local));
+    }
+
+    @Test
+    void everyLlmCallIsLoggedOnceIncludingPathThatWrapsInTracingClient() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(ProtocolLog.LOGGER_NAME);
+        ListAppender<ILoggingEvent> app = new ListAppender<>();
+        app.start();
+        logger.addAppender(app);
+        try {
+            // 标准实现（文本模拟）：模型层每笔都打；外面再包 TracingLlmClient 不重复打
+            AtomicInteger invokes = new AtomicInteger();
+            PromptFunctionCallingModel model = new PromptFunctionCallingModel("m") {
+                @Override
+                protected Completion invoke(Invocation inv) {
+                    invokes.incrementAndGet();
+                    return new Completion("ok", 1, 1);
+                }
+            };
+            FunctionCallingModel traced = new TracingLlmClient(model, null);
+            var req = new FunctionCallingModel.ChatRequest("m",
+                    List.of(new FunctionCallingModel.Message("user", "ping")), List.of(), 0.0);
+            traced.complete(req);
+            assertEquals(1, app.list.size(), "model logs once, tracing wrapper must not duplicate");
+            assertEquals("chat.completions", payload(app.list.get(0)).path("op").asText());
+
+            // 历史/自定义实现（非标准）：由 TracingLlmClient 兜底补打，仍是每笔一条
+            app.list.clear();
+            FunctionCallingModel foreign = r -> new FunctionCallingModel.ChatResponse("hi", List.of(), 1, 1);
+            new TracingLlmClient(foreign, null).complete(req);
+            assertEquals(1, app.list.size());
+            assertEquals("hi", payload(app.list.get(0)).path("response")
+                    .path("choices").get(0).path("message").path("content").asText());
+        } finally {
+            logger.detachAppender(app);
+        }
     }
 }

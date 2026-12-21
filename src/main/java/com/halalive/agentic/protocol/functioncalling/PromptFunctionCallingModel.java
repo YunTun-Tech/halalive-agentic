@@ -102,10 +102,23 @@ public abstract class PromptFunctionCallingModel implements FunctionCallingModel
 
     @Override
     public ChatResponse complete(ChatRequest req) {
+        long t0 = System.currentTimeMillis();
         String model = resolveModel(req.model());
         AgentPromptLog.logResolvedModel(
                 AgentPromptLog.currentAgentType(), req.model(), model, defaultModel);
+        try {
+            ChatResponse resp = completeOnce(req, model);
+            ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, "prompt_emulated", req, resp, model,
+                    System.currentTimeMillis() - t0, null);
+            return resp;
+        } catch (RuntimeException e) {
+            ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, "prompt_emulated", req, null, model,
+                    System.currentTimeMillis() - t0, e);
+            throw e;
+        }
+    }
 
+    private ChatResponse completeOnce(ChatRequest req, String model) {
         StringBuilder sys = new StringBuilder();
         StringBuilder user = new StringBuilder();
         for (Message m : req.messages() == null ? List.<Message>of() : req.messages()) {

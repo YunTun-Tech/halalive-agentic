@@ -79,7 +79,7 @@
 | `a2a` | A2A JSON-RPC 2.0：`request{jsonrpc:"2.0",id,method:"message/send"｜"tasks/get"｜"tasks/cancel",params}`；`response{jsonrpc:"2.0",id,result｜error}`；顶层 `remote` | `[protocol=a2a] {"protocol":"a2a","op":"message/send","traceId":"...","remote":"https://agent.example","request":{"jsonrpc":"2.0","id":"a2a-1a2b3c4d","method":"message/send","params":{"message":{"role":"user"}}},"response":{"jsonrpc":"2.0","id":"a2a-1a2b3c4d","result":{"id":"t-1","status":{"state":"COMPLETED"}}},"elapsed_ms":340,"outcome":"ok"}` |
 | 告警 | 同 logger 的 WARN：`{protocol,level:"WARN",op,traceId,message}`（`tool_call_parse` / `corrective_retry` 等），同时进 error.log | `[protocol=function_calling] {"protocol":"function_calling","level":"WARN","op":"tool_call_parse","traceId":"...","message":"..."}` |
 
-- 写入点：`TracingLlmClient`（function_calling，原生/文本模拟都走，无 TraceScope 也记）、`ObservedTool`（tool_calling/mcp，BusinessAgent 注册时统一包裹，按 metadata `mcp.server` 归 mcp）、`ProtocolLog.a2a`（A2A 实现调用）、`ProtocolLog.warn`。
+- 写入点（**每笔 LLM 调用都打**）：模型层 `PromptFunctionCallingModel.complete` / `OpenAiLlmClient.complete`、`completeStream`（原生与文本模拟，含直连引擎/裁判/客服，不依赖 BusinessAgent 包装）；历史/自定义 `LlmClient` 实现由 `TracingLlmClient` 兜底补打（对标准实现不重复打）；工具 `ObservedTool`（tool_calling/mcp，按 metadata `mcp.server` 归 mcp）；A2A `ProtocolLog.a2a`；告警 `ProtocolLog.warn`。
 - 解析失败原文仍单独追加到 `log/llm-toolcall-fail.log`。
 
 ### 4.2 追踪（trace span 属性）

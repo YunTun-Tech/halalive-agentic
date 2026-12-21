@@ -6,6 +6,7 @@ package com.halalive.agentic.orchestration.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.capability.ToolDefinition;
+import com.halalive.agentic.protocol.ProtocolLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,6 +68,8 @@ public final class OpenAiLlmClient implements LlmClient {
 
     @Override
     public ChatResponse complete(ChatRequest request) {
+        long callStart = System.currentTimeMillis();
+        String model = request.model() == null || request.model().isBlank() ? defaultModel : request.model();
         RuntimeException last = null;
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             long t0 = System.currentTimeMillis();
@@ -81,6 +84,8 @@ public final class OpenAiLlmClient implements LlmClient {
                         attempt, System.currentTimeMillis() - t0, r.promptTokens(), r.completionTokens(),
                         r.content() == null ? 0 : r.content().length(),
                         r.toolCalls() == null ? 0 : r.toolCalls().size());
+                ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, "native_tools", request, r, model,
+                        System.currentTimeMillis() - callStart, null);
                 return r;
             } catch (RetryableException e) {
                 last = e;
@@ -92,11 +97,16 @@ public final class OpenAiLlmClient implements LlmClient {
         }
         log.error("[CS-CHAIN] hop=LLM-ERR attempts={} err={}", maxRetries + 1,
                 last == null ? "llm call failed" : clip(last.getMessage(), 300));
-        throw last == null ? new IllegalStateException("llm call failed") : last;
+        RuntimeException failure = last == null ? new IllegalStateException("llm call failed") : last;
+        ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, "native_tools", request, null, model,
+                System.currentTimeMillis() - callStart, failure);
+        throw failure;
     }
 
     @Override
     public ChatResponse completeStream(ChatRequest request, StreamListener listener) {
+        long callStart = System.currentTimeMillis();
+        String model = request.model() == null || request.model().isBlank() ? defaultModel : request.model();
         try {
             Map<String, Object> payload = payload(request);
             payload.put("stream", true);
@@ -116,12 +126,16 @@ public final class OpenAiLlmClient implements LlmClient {
             }
             ChatResponse parsed = readSse(resp.body(), listener);
             listener.onComplete(parsed);
+            ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, "native_tools", request, parsed, model,
+                    System.currentTimeMillis() - callStart, null);
             return parsed;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             listener.onError(e);
             throw new IllegalStateException("llm stream interrupted", e);
         } catch (RuntimeException e) {
+            ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, "native_tools", request, null, model,
+                    System.currentTimeMillis() - callStart, e);
             listener.onError(e);
             throw e;
         } catch (Exception e) {

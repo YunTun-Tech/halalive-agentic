@@ -5,8 +5,10 @@ package com.halalive.agentic.trace;
 
 import com.halalive.agentic.observe.MetricsSink;
 import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.orchestration.llm.OpenAiLlmClient;
 import com.halalive.agentic.protocol.ProtocolLog;
 import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
+import com.halalive.agentic.protocol.functioncalling.PromptFunctionCallingModel;
 import com.halalive.agentic.protocol.functioncalling.ToolCallingMode;
 
 import java.util.ArrayList;
@@ -136,8 +138,11 @@ public final class TracingLlmClient implements LlmClient {
             ToolCallingMode mode = modeOf();
             String outcome = error == null ? "ok" : "error";
 
-            ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, mode.name().toLowerCase(), request, resp, model,
-                    durationMs, error);
+            // 标准实现（模板模拟 / OpenAI 原生）在模型层已按每笔调用打好协议日志，这里只为历史/自定义实现兜底
+            if (!(delegate instanceof PromptFunctionCallingModel) && !(delegate instanceof OpenAiLlmClient)) {
+                ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, mode.name().toLowerCase(), request, resp, model,
+                        durationMs, error);
+            }
             if (metrics != null) {
                 Map<String, String> tags = new LinkedHashMap<>();
                 tags.put("protocol", ProtocolLog.FUNCTION_CALLING);
