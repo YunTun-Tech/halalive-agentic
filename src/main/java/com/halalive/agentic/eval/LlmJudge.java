@@ -5,7 +5,7 @@ package com.halalive.agentic.eval;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 
 import java.util.List;
 
@@ -17,7 +17,7 @@ public final class LlmJudge {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public Verdict judge(LlmClient judgeClient, String rubric, String input, String output) {
+    public Verdict judge(FunctionCallingModel judgeClient, String rubric, String input, String output) {
         if (judgeClient == null || rubric == null || rubric.isBlank()) {
             return new Verdict(0, false, "judge not configured");
         }
@@ -26,8 +26,8 @@ public final class LlmJudge {
                 + "\n\n【输出】\n" + nullToEmpty(output)
                 + "\n\n只返回一个 JSON 对象，不要额外解释：{\"score\":0-5,\"pass\":true|false,\"rationale\":\"简短依据\"}";
         try {
-            LlmClient.ChatResponse resp = judgeClient.complete(new LlmClient.ChatRequest(
-                    "judge", List.of(new LlmClient.Message("user", prompt)), List.of(), 0.0));
+            FunctionCallingModel.ChatResponse resp = judgeClient.complete(new FunctionCallingModel.ChatRequest(
+                    "judge", List.of(new FunctionCallingModel.Message("user", prompt)), List.of(), 0.0));
             JsonNode node = firstObject(resp == null ? null : resp.content());
             if (node == null) {
                 return new Verdict(0, false, "judge output not json");

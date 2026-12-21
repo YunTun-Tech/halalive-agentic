@@ -34,7 +34,12 @@ import java.util.Set;
 
 /**
  * Declarative agent capability manifest (inspired by Google ADK AgentCard).
+ *
+ * @deprecated 历史遗留（仿 ADK，不是 A2A 规范形状）；标准见
+ *             {@link com.halalive.agentic.protocol.a2a.A2aAgentCard}。保留不删，兼容既有 Agent/AgentBuilder 代码，
+ *             新代码不要再引用。
  */
+@Deprecated
 @Data
 @Builder
 public class AgentCard {

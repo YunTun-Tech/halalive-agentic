@@ -8,7 +8,7 @@ import com.halalive.agentic.agent.AgentContext;
 import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.EngineSupport;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import com.halalive.agentic.session.Session;
 import com.halalive.agentic.session.SessionMemoryBridge;
 
@@ -40,17 +40,17 @@ import java.util.concurrent.ExecutorService;
  */
 public final class SelfConsistencyEngine implements AgentEngine {
 
-    private final LlmClient llm;
+    private final FunctionCallingModel llm;
     private final SessionMemoryBridge memoryBridge;
     private final int samples;
     private final double temperature;
     private final ExecutorService pool;
 
-    public SelfConsistencyEngine(LlmClient llm) {
+    public SelfConsistencyEngine(FunctionCallingModel llm) {
         this(llm, null, 3, 0.8);
     }
 
-    public SelfConsistencyEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int samples, double temperature) {
+    public SelfConsistencyEngine(FunctionCallingModel llm, SessionMemoryBridge memoryBridge, int samples, double temperature) {
         this.llm = llm;
         this.memoryBridge = memoryBridge;
         this.samples = samples <= 0 ? 3 : samples;
@@ -78,10 +78,10 @@ public final class SelfConsistencyEngine implements AgentEngine {
         int promptTokens = 0;
         int completionTokens = 0;
         for (int i = 0; i < samples; i++) {
-            LlmClient.ChatResponse resp = llm.complete(new LlmClient.ChatRequest(
+            FunctionCallingModel.ChatResponse resp = llm.complete(new FunctionCallingModel.ChatRequest(
                     agent.getModel(),
-                    List.of(new LlmClient.Message("system", system),
-                            new LlmClient.Message("user", goal)),
+                    List.of(new FunctionCallingModel.Message("system", system),
+                            new FunctionCallingModel.Message("user", goal)),
                     List.of(), temperature));
             answers.add(resp == null || resp.content() == null ? "" : resp.content().trim());
             if (resp != null) {

@@ -7,7 +7,7 @@ import com.halalive.trace.GlobalTracing;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.AgentStreamSink;
 import com.halalive.agentic.orchestration.StreamingAgentEngine;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.agent.Agent;
@@ -40,6 +40,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import com.halalive.agentic.protocol.ProtocolLog;
 
 /**
  * ReAct 执行引擎：思考 → 调工具 → 看观察结果 → 再思考，直到给出最终回答或到步数上限。
@@ -69,7 +70,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     private static final Logger log = LoggerFactory.getLogger(ReActEngine.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final LlmClient llm;
+    private final FunctionCallingModel llm;
     private final SessionMemoryBridge memoryBridge;
     private final ExecutorService executor;
     private final int maxSteps;
@@ -78,11 +79,11 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     private final ApprovalGate approvalGate;
     private final ContextAssembler contextAssembler;
 
-    public ReActEngine(LlmClient llm) {
+    public ReActEngine(FunctionCallingModel llm) {
         this(llm, null, 8, 0.2, 30_000, null);
     }
 
-    public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
+    public ReActEngine(FunctionCallingModel llm, SessionMemoryBridge memoryBridge, int maxSteps,
                        double temperature, long toolTimeoutMs) {
         this(llm, memoryBridge, maxSteps, temperature, toolTimeoutMs, null);
     }
@@ -90,12 +91,12 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     /**
      * @param approvalGate 工具 requireApproval 时的闸门；为 null 时默认拒绝（安全优先）
      */
-    public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
+    public ReActEngine(FunctionCallingModel llm, SessionMemoryBridge memoryBridge, int maxSteps,
                        double temperature, long toolTimeoutMs, ApprovalGate approvalGate) {
         this(llm, memoryBridge, maxSteps, temperature, toolTimeoutMs, approvalGate, ContextBudget.defaults());
     }
 
-    public ReActEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxSteps,
+    public ReActEngine(FunctionCallingModel llm, SessionMemoryBridge memoryBridge, int maxSteps,
                        double temperature, long toolTimeoutMs, ApprovalGate approvalGate,
                        ContextBudget contextBudget) {
         this.llm = llm;
@@ -196,7 +197,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         // 历史 + 记忆 + 当前输入按预算装配，避免长会话超窗
         ContextAssembler.Assembled assembled = contextAssembler.assemble(
                 systemPrompt(agent, memoryBlock), history(session), userText);
-        List<LlmClient.Message> messages = new ArrayList<>(assembled.messages());
+        List<FunctionCallingModel.Message> messages = new ArrayList<>(assembled.messages());
 
         ToolRegistry registry = registry(ctx);
         List<ToolDefinition> tools = registry.listAll().stream()
@@ -217,16 +218,16 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
             com.halalive.agentic.trace.SpanHandle stepSpan = traceScope == null ? null
                     : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.STEP, "react.step." + (steps + 1));
             try {
-            LlmClient.ChatRequest request = new LlmClient.ChatRequest(
+            FunctionCallingModel.ChatRequest request = new FunctionCallingModel.ChatRequest(
                     agent.getModel(), List.copyOf(messages), tools, temperature);
             com.halalive.agentic.observe.AgentPromptLog.logRequest(agent.getId(), sidOf(ctx), steps + 1, request);
             long llmStart = System.currentTimeMillis();
-            LlmClient.ChatResponse resp;
+            FunctionCallingModel.ChatResponse resp;
             com.halalive.agentic.observe.AgentPromptLog.setCurrentAgent(agent.getId());
             try {
                 resp = sink == null
                         ? llm.complete(request)
-                        : llm.completeStream(request, new LlmClient.StreamListener() {
+                        : llm.completeStream(request, new FunctionCallingModel.StreamListener() {
                             @Override
                             public void onDelta(String token) {
                                 sink.onToken(token);
@@ -252,8 +253,8 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                 answer = resp.content() == null ? "" : resp.content();
                 break;
             }
-            messages.add(new LlmClient.Message("assistant", resp.content(), null, resp.toolCalls()));
-            for (LlmClient.ToolCall call : resp.toolCalls()) {
+            messages.add(new FunctionCallingModel.Message("assistant", resp.content(), null, resp.toolCalls()));
+            for (FunctionCallingModel.ToolCall call : resp.toolCalls()) {
                 if (sink != null) {
                     sink.onToolCall(call.name(), call.arguments());
                 }
@@ -263,7 +264,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
                 }
                 records.add(toRecord(call, result));
                 messages.add(contextAssembler.clip(
-                        new LlmClient.Message("tool", observation(call, result), call.id(), List.of())));
+                        new FunctionCallingModel.Message("tool", observation(call, result), call.id(), List.of())));
             }
             // 业务侧的结束时机：每轮工具跑完问一次，CONTINUE 才继续
             Object rawCondition = ctx.getExtensions() == null ? null
@@ -331,7 +332,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         return result;
     }
 
-    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Agent agent, Session session, String taskId) {
+    private ToolResult invoke(ToolRegistry registry, FunctionCallingModel.ToolCall call, Agent agent, Session session, String taskId) {
         long t0 = System.currentTimeMillis();
         String sid = session == null || session.getId() == null ? "-" : String.valueOf(session.getId());
         log.info("[CS-CHAIN] hop=TOOL-START sid={} tool={} argsChars={}",
@@ -340,6 +341,10 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         com.halalive.agentic.trace.SpanHandle toolSpan = traceScope == null ? null
                 : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.TOOL, "tool." + call.name());
         if (toolSpan != null) {
+            String toolProtocol = registry.get(call.name())
+                    .map(t -> ProtocolLog.protocolOf(t.getDefinition()))
+                    .orElse(ProtocolLog.TOOL_CALLING);
+            toolSpan.attr("protocol", toolProtocol).attr("gen_ai.protocol", toolProtocol);
             toolSpan.attr("gen_ai.tool.name", call.name());
             if (call.arguments() != null) {
                 toolSpan.attr("tool.args_summary",
@@ -381,7 +386,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         }
     }
 
-    private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Agent agent,
+    private ToolResult invokeInner(ToolRegistry registry, FunctionCallingModel.ToolCall call, Agent agent,
                                    Session session, String taskId, long t0) {
         Optional<Tool> tool = registry.get(call.name());
         if (tool.isEmpty()) {
@@ -426,7 +431,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         }
     }
 
-    private AgentResult.ToolCallRecord toRecord(LlmClient.ToolCall call, ToolResult result) {
+    private AgentResult.ToolCallRecord toRecord(FunctionCallingModel.ToolCall call, ToolResult result) {
         return AgentResult.ToolCallRecord.builder()
                 .toolName(call.name())
                 .arguments(call.arguments())
@@ -438,7 +443,7 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
     }
 
     /** 观察结果回灌给模型：成功给数据，失败给错误，便于自我修正。 */
-    private String observation(LlmClient.ToolCall call, ToolResult result) {
+    private String observation(FunctionCallingModel.ToolCall call, ToolResult result) {
         if (result.isSuccess()) {
             Object data = result.getData();
             if (data == null) {
@@ -471,17 +476,17 @@ public final class ReActEngine implements AgentEngine, StreamingAgentEngine {
         return v == null ? "" : String.valueOf(v);
     }
 
-    /** Session.history → LlmClient.Message（不含当前轮，当前轮由装配器追加）。 */
-    private List<LlmClient.Message> history(Session session) {
+    /** Session.history → FunctionCallingModel.Message（不含当前轮，当前轮由装配器追加）。 */
+    private List<FunctionCallingModel.Message> history(Session session) {
         if (session == null || session.getHistory() == null) {
             return List.of();
         }
-        List<LlmClient.Message> out = new ArrayList<>();
+        List<FunctionCallingModel.Message> out = new ArrayList<>();
         for (Session.Message m : session.getHistory()) {
             if (m.getContent() == null || m.getRole() == null) {
                 continue;
             }
-            out.add(new LlmClient.Message(m.getRole(), m.getContent()));
+            out.add(new FunctionCallingModel.Message(m.getRole(), m.getContent()));
         }
         return out;
     }

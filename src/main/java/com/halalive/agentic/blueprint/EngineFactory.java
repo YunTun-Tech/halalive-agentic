@@ -7,7 +7,7 @@ import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.plan.LlmPlanner;
 import com.halalive.agentic.orchestration.plan.PlanExecuteEngine;
 import com.halalive.agentic.orchestration.plan.ReActStepExecutor;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import com.halalive.agentic.orchestration.react.ReActEngine;
 import com.halalive.agentic.orchestration.reflection.ReflectionEngine;
 import com.halalive.agentic.orchestration.selfconsistency.SelfConsistencyEngine;
@@ -30,7 +30,7 @@ public final class EngineFactory {
     /**
      * @throws IllegalArgumentException WORKFLOW 需要业务自己定义 DAG，不能通用装配
      */
-    public static AgentEngine create(ExecutionMode mode, LlmClient llm, String model,
+    public static AgentEngine create(ExecutionMode mode, FunctionCallingModel llm, String model,
                                      SessionMemoryBridge bridge, ModeOptions options) {
         ModeOptions o = options == null ? ModeOptions.defaults() : options;
         return switch (mode) {

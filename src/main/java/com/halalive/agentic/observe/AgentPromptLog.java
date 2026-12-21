@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.halalive.agentic.agent.AgentId;
 import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.capability.ToolDefinition;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -68,7 +68,7 @@ public final class AgentPromptLog {
     }
 
     /** 每次调模型前：完整 messages（system/user/assistant/tool 历史）+ tools。 */
-    public static void logRequest(AgentId id, String sessionId, int step, LlmClient.ChatRequest req) {
+    public static void logRequest(AgentId id, String sessionId, int step, FunctionCallingModel.ChatRequest req) {
         Logger log = loggerOf(id);
         if (log == null || req == null || !log.isInfoEnabled()) return;
         try {
@@ -77,11 +77,11 @@ public final class AgentPromptLog {
             sb.append("agent=").append(id.getType()).append(" session=").append(sessionId)
               .append(" step=").append(step).append(" model=").append(req.model())
               .append(" temperature=").append(req.temperature()).append("\n");
-            List<LlmClient.Message> msgs = req.messages();
+            List<FunctionCallingModel.Message> msgs = req.messages();
             sb.append("--- messages (").append(msgs == null ? 0 : msgs.size()).append(") ---\n");
             if (msgs != null) {
                 for (int i = 0; i < msgs.size(); i++) {
-                    LlmClient.Message m = msgs.get(i);
+                    FunctionCallingModel.Message m = msgs.get(i);
                     sb.append("[").append(i).append("] role=").append(m.role());
                     if (m.toolCallId() != null) sb.append(" toolCallId=").append(m.toolCallId());
                     sb.append("\n");
@@ -108,7 +108,7 @@ public final class AgentPromptLog {
     }
 
     /** 每次模型返回后：原始正文 + toolCalls + token 用量。 */
-    public static void logResponse(AgentId id, String sessionId, int step, long llmMs, LlmClient.ChatResponse resp) {
+    public static void logResponse(AgentId id, String sessionId, int step, long llmMs, FunctionCallingModel.ChatResponse resp) {
         Logger log = loggerOf(id);
         if (log == null || resp == null || !log.isInfoEnabled()) return;
         try {

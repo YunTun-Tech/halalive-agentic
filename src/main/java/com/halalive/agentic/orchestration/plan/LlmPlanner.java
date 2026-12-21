@@ -5,7 +5,7 @@ package com.halalive.agentic.orchestration.plan;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,15 +31,15 @@ public final class LlmPlanner implements Planner {
             不要解释，不要代码块以外的内容。
             """;
 
-    private final LlmClient llm;
+    private final FunctionCallingModel llm;
     private final String model;
     private final int maxSteps;
 
-    public LlmPlanner(LlmClient llm, String model) {
+    public LlmPlanner(FunctionCallingModel llm, String model) {
         this(llm, model, 6);
     }
 
-    public LlmPlanner(LlmClient llm, String model, int maxSteps) {
+    public LlmPlanner(FunctionCallingModel llm, String model, int maxSteps) {
         this.llm = llm;
         this.model = model;
         this.maxSteps = maxSteps <= 0 ? 6 : maxSteps;
@@ -51,10 +51,10 @@ public final class LlmPlanner implements Planner {
                 + (observations == null || observations.isEmpty()
                 ? ""
                 : "\n已完成/失败的情况：\n- " + String.join("\n- ", observations));
-        LlmClient.ChatResponse resp = llm.complete(new LlmClient.ChatRequest(
+        FunctionCallingModel.ChatResponse resp = llm.complete(new FunctionCallingModel.ChatRequest(
                 model,
-                List.of(new LlmClient.Message("system", SYSTEM),
-                        new LlmClient.Message("user", user)),
+                List.of(new FunctionCallingModel.Message("system", SYSTEM),
+                        new FunctionCallingModel.Message("user", user)),
                 List.of(), 0.1));
         String text = resp == null || resp.content() == null ? "" : resp.content();
         List<PlanStep> steps = parse(text);

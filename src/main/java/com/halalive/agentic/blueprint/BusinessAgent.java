@@ -21,11 +21,12 @@ import com.halalive.agentic.trace.TracingEngine;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.AgentStreamSink;
 import com.halalive.agentic.orchestration.StreamingAgentEngine;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import com.halalive.agentic.session.Session;
 
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import com.halalive.agentic.protocol.toolcalling.ObservedTool;
 
 /**
  * 组装好的业务智能体：蓝图 + 模型 = 可直接对话。
@@ -53,15 +54,15 @@ public final class BusinessAgent implements AutoCloseable {
     private final AgentEngine engine;
     private final ExecutionMetrics metrics;
 
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm) {
+    public BusinessAgent(AgentBlueprint blueprint, FunctionCallingModel llm) {
         this(blueprint, llm, null, null, null);
     }
 
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules) {
+    public BusinessAgent(AgentBlueprint blueprint, FunctionCallingModel llm, MemoryModules modules) {
         this(blueprint, llm, modules, null, null);
     }
 
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules, MetricsSink sink) {
+    public BusinessAgent(AgentBlueprint blueprint, FunctionCallingModel llm, MemoryModules modules, MetricsSink sink) {
         this(blueprint, llm, modules, sink, null);
     }
 
@@ -70,7 +71,7 @@ public final class BusinessAgent implements AutoCloseable {
      * @param sink    指标出口；null 则用内存实现（可在 chat 后读 agent.metrics()）
      * @param tracer  轨迹出口；null 则不记录（生产建议接 JDBC/日志）
      */
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
+    public BusinessAgent(AgentBlueprint blueprint, FunctionCallingModel llm, MemoryModules modules,
                          MetricsSink sink, TraceRecorder tracer) {
         this(blueprint, llm, modules, sink, tracer, null, null, null);
     }
@@ -80,19 +81,20 @@ public final class BusinessAgent implements AutoCloseable {
      * @param sampler      采样器；null 则全量采样
      * @param eventBus     生命周期事件总线；null 则不发布事件
      */
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
+    public BusinessAgent(AgentBlueprint blueprint, FunctionCallingModel llm, MemoryModules modules,
                          MetricsSink sink, TraceRecorder tracer, SpanRecorder spanRecorder,
                          TraceSampler sampler, com.halalive.agentic.event.AgentEventBus eventBus) {
         this(blueprint, llm, modules, sink, tracer, spanRecorder, sampler, eventBus, null, false);
     }
 
-    public BusinessAgent(AgentBlueprint blueprint, LlmClient llm, MemoryModules modules,
+    public BusinessAgent(AgentBlueprint blueprint, FunctionCallingModel llm, MemoryModules modules,
                          MetricsSink sink, TraceRecorder tracer, SpanRecorder spanRecorder,
                          TraceSampler sampler, com.halalive.agentic.event.AgentEventBus eventBus,
                          com.halalive.agentic.trace.DetailRecorder detailRecorder, boolean detailEnabled) {
         this.blueprint = blueprint;
         this.registry = new DefaultToolRegistry();
-        blueprint.tools().forEach(registry::register);
+        // 工具统一包一层观测装饰器：协议底层日志 + 协议指标（含 MCP 工具，协议归属按定义 metadata 识别）
+        blueprint.tools().forEach(t -> registry.register(new ObservedTool(t, sink)));
 
         this.modules = modules == null
                 ? MemoryModules.inMemory(MemoryProfile.of(blueprint.space(), blueprint.tenantId(),
@@ -112,7 +114,7 @@ public final class BusinessAgent implements AutoCloseable {
         this.metrics = new ExecutionMetrics(sink);
         com.halalive.agentic.orchestration.AgentEngine core = new MeteredEngine(
                 EngineFactory.create(blueprint.mode(),
-                        llm == null ? null : new com.halalive.agentic.trace.TracingLlmClient(llm),
+                        llm == null ? null : new com.halalive.agentic.trace.TracingLlmClient(llm, sink),
                         blueprint.model(),
                         this.modules.bridge(), blueprint.options()),
                 metrics, blueprint.id(), blueprint.mode().name());

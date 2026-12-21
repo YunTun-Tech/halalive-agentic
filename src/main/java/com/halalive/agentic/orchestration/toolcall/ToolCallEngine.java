@@ -16,7 +16,7 @@ import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.EngineSupport;
 import com.halalive.agentic.session.Session;
 import com.halalive.agentic.session.SessionMemoryBridge;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import com.halalive.agentic.protocol.ProtocolLog;
 
 /**
  * Tool Calling / Function Calling 模式：模型直接给工具调用，执行后一次收口。
@@ -43,18 +44,18 @@ import java.util.concurrent.ExecutorService;
  */
 public final class ToolCallEngine implements AgentEngine {
 
-    private final LlmClient llm;
+    private final FunctionCallingModel llm;
     private final SessionMemoryBridge memoryBridge;
     private final int maxRounds;
     private final double temperature;
     private final long toolTimeoutMs;
     private final ExecutorService pool;
 
-    public ToolCallEngine(LlmClient llm) {
+    public ToolCallEngine(FunctionCallingModel llm) {
         this(llm, null, 2, 0.0, 15_000);
     }
 
-    public ToolCallEngine(LlmClient llm, SessionMemoryBridge memoryBridge, int maxRounds,
+    public ToolCallEngine(FunctionCallingModel llm, SessionMemoryBridge memoryBridge, int maxRounds,
                           double temperature, long toolTimeoutMs) {
         this.llm = llm;
         this.memoryBridge = memoryBridge;
@@ -89,9 +90,9 @@ public final class ToolCallEngine implements AgentEngine {
             system = system + "\n\n" + memory;
         }
 
-        List<LlmClient.Message> messages = new ArrayList<>();
-        messages.add(new LlmClient.Message("system", system));
-        messages.add(new LlmClient.Message("user", userText));
+        List<FunctionCallingModel.Message> messages = new ArrayList<>();
+        messages.add(new FunctionCallingModel.Message("system", system));
+        messages.add(new FunctionCallingModel.Message("user", userText));
 
         ToolRegistry registry = ctx != null && ctx.getToolRegistry() != null
                 ? ctx.getToolRegistry() : new DefaultToolRegistry();
@@ -108,8 +109,8 @@ public final class ToolCallEngine implements AgentEngine {
             com.halalive.agentic.trace.SpanHandle stepSpan = traceScope == null ? null
                     : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.STEP, "toolcall.step." + (rounds + 1));
             try {
-            LlmClient.ChatResponse resp = llm.complete(
-                    new LlmClient.ChatRequest(agent.getModel(), List.copyOf(messages), tools, temperature));
+            FunctionCallingModel.ChatResponse resp = llm.complete(
+                    new FunctionCallingModel.ChatRequest(agent.getModel(), List.copyOf(messages), tools, temperature));
             if (resp == null) {
                 break;
             }
@@ -119,14 +120,14 @@ public final class ToolCallEngine implements AgentEngine {
                 answer = resp.content() == null ? "" : resp.content();
                 break;
             }
-            messages.add(new LlmClient.Message("assistant", resp.content(), null, resp.toolCalls()));
-            for (LlmClient.ToolCall call : resp.toolCalls()) {
+            messages.add(new FunctionCallingModel.Message("assistant", resp.content(), null, resp.toolCalls()));
+            for (FunctionCallingModel.ToolCall call : resp.toolCalls()) {
                 ToolResult result = invoke(registry, call, session, ctx == null ? null : ctx.getTaskId());
                 records.add(AgentResult.ToolCallRecord.builder()
                         .toolName(call.name()).arguments(call.arguments()).result(result.getData())
                         .success(result.isSuccess()).errorMessage(result.getErrorMessage())
                         .calledAt(Instant.now()).build());
-                messages.add(new LlmClient.Message("tool", observation(result), call.id(), List.of()));
+                messages.add(new FunctionCallingModel.Message("tool", observation(result), call.id(), List.of()));
             }
             } finally {
                 if (stepSpan != null) {
@@ -159,11 +160,15 @@ public final class ToolCallEngine implements AgentEngine {
                 .build();
     }
 
-    private ToolResult invoke(ToolRegistry registry, LlmClient.ToolCall call, Session session, String taskId) {
+    private ToolResult invoke(ToolRegistry registry, FunctionCallingModel.ToolCall call, Session session, String taskId) {
         com.halalive.agentic.trace.TraceScope traceScope = com.halalive.agentic.trace.TraceScope.current();
         com.halalive.agentic.trace.SpanHandle toolSpan = traceScope == null ? null
                 : traceScope.start(com.halalive.agentic.trace.TraceSpan.Kind.TOOL, "tool." + call.name());
         if (toolSpan != null) {
+            String toolProtocol = registry.get(call.name())
+                    .map(t -> ProtocolLog.protocolOf(t.getDefinition()))
+                    .orElse(ProtocolLog.TOOL_CALLING);
+            toolSpan.attr("protocol", toolProtocol).attr("gen_ai.protocol", toolProtocol);
             toolSpan.attr("gen_ai.tool.name", call.name());
             if (call.arguments() != null) {
                 toolSpan.attr("tool.args_summary",
@@ -202,7 +207,7 @@ public final class ToolCallEngine implements AgentEngine {
         }
     }
 
-    private ToolResult invokeInner(ToolRegistry registry, LlmClient.ToolCall call, Session session, String taskId) {
+    private ToolResult invokeInner(ToolRegistry registry, FunctionCallingModel.ToolCall call, Session session, String taskId) {
         Optional<Tool> tool = registry.get(call.name());
         if (tool.isEmpty()) {
             return ToolResult.builder().invocationId(call.id()).success(false)

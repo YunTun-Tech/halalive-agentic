@@ -9,6 +9,7 @@ import com.halalive.agentic.blueprint.BlueprintRegistry;
 import com.halalive.agentic.observe.InMemoryMetricsSink;
 import com.halalive.agentic.observe.MetricsSink;
 import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import com.halalive.agentic.orchestration.llm.OpenAiLlmClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,7 +26,7 @@ import java.util.List;
  *
  * <p>产出四个 Bean：</p>
  * <ul>
- *   <li>{@link LlmClient}：OpenAI 兼容实现；未配 baseUrl 时退化为回声客户端</li>
+ *   <li>{@link FunctionCallingModel}：OpenAI 兼容实现；未配 baseUrl 时退化为回声客户端</li>
  *   <li>{@link BlueprintRegistry}：从配置加载蓝图，坏配置只在启动时告警、不阻塞应用</li>
  *   <li>{@link MetricsSink}：默认内存实现，可被业务覆盖</li>
  *   <li>{@link AgenticProperties}：配置绑定</li>
@@ -107,7 +108,7 @@ public class AgenticAutoConfiguration {
     @ConditionalOnMissingBean
     public com.halalive.agentic.dispatch.AgentDispatcher agenticAgentDispatcher(
             BlueprintRegistry blueprintRegistry,
-            LlmClient llm,
+            FunctionCallingModel llm,
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.dispatch.AgentProvider> providers,
             org.springframework.beans.factory.ObjectProvider<MetricsSink> metricsSink,
             org.springframework.beans.factory.ObjectProvider<com.halalive.agentic.trace.TraceRecorder> traceRecorder,

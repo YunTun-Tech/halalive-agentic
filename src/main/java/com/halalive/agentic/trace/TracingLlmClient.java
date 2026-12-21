@@ -3,7 +3,11 @@
  */
 package com.halalive.agentic.trace;
 
+import com.halalive.agentic.observe.MetricsSink;
 import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.ProtocolLog;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
+import com.halalive.agentic.protocol.functioncalling.ToolCallingMode;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,32 +15,50 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 模型调用装饰器：对每次 complete/completeStream 开一个 LLM 子 span。
- * 没有 TraceScope 时直接透传（零开销路径）。
+ * 模型调用装饰器：对每次 complete/completeStream 开一个 LLM 子 span，
+ * 同时落协议底层日志（{@code protocol.log}）与协议指标（{@code agent_protocol_llm_*}）。
+ * 没有 TraceScope 时跳过 span，但协议日志与指标照常记录（可观察性不依赖采样）。
  */
 public final class TracingLlmClient implements LlmClient {
 
-    private final LlmClient delegate;
+    private final FunctionCallingModel delegate;
+    private final MetricsSink metrics;
 
-    public TracingLlmClient(LlmClient delegate) {
-        this.delegate = delegate;
+    public TracingLlmClient(FunctionCallingModel delegate) {
+        this(delegate, null);
     }
 
-    public LlmClient delegate() {
+    public TracingLlmClient(FunctionCallingModel delegate, MetricsSink metrics) {
+        this.delegate = delegate;
+        this.metrics = metrics;
+    }
+
+    public FunctionCallingModel delegate() {
         return delegate;
     }
 
     @Override
     public ChatResponse complete(ChatRequest request) {
+        long t0 = System.currentTimeMillis();
         TraceScope scope = TraceScope.current();
         if (scope == null) {
-            return delegate.complete(request);
+            try {
+                ChatResponse resp = delegate.complete(request);
+                observe(request, resp, null, System.currentTimeMillis() - t0);
+                return resp;
+            } catch (RuntimeException e) {
+                observe(request, null, e, System.currentTimeMillis() - t0);
+                throw e;
+            }
         }
         String model = request == null ? null : delegate.resolveModel(request.model());
         try (SpanHandle span = scope.start(TraceSpan.Kind.LLM, "llm." + (model == null ? "unknown" : model))) {
             if (model != null) {
                 span.model(model).attr("gen_ai.system", "halalive").attr("gen_ai.request.model", model);
             }
+            span.attr("protocol", ProtocolLog.FUNCTION_CALLING)
+                    .attr("gen_ai.protocol", ProtocolLog.FUNCTION_CALLING)
+                    .attr("gen_ai.tool_calling_mode", modeOf().name());
             if (request != null && request.messages() != null) {
                 span.attr("gen_ai.request.message_count", request.messages().size());
             }
@@ -50,10 +72,12 @@ public final class TracingLlmClient implements LlmClient {
                                     resp.toolCalls() == null ? 0 : resp.toolCalls().size());
                 }
                 span.detail(composeDetail(request, resp));
+                observe(request, resp, null, System.currentTimeMillis() - t0);
                 return resp;
             } catch (RuntimeException e) {
                 span.error(e);
                 span.detail(composeErrorDetail(request, e));
+                observe(request, null, e, System.currentTimeMillis() - t0);
                 throw e;
             }
         }
@@ -61,13 +85,24 @@ public final class TracingLlmClient implements LlmClient {
 
     @Override
     public ChatResponse completeStream(ChatRequest request, StreamListener listener) {
+        long t0 = System.currentTimeMillis();
         TraceScope scope = TraceScope.current();
         if (scope == null) {
-            return delegate.completeStream(request, listener);
+            try {
+                ChatResponse resp = delegate.completeStream(request, listener);
+                observe(request, resp, null, System.currentTimeMillis() - t0);
+                return resp;
+            } catch (RuntimeException e) {
+                observe(request, null, e, System.currentTimeMillis() - t0);
+                throw e;
+            }
         }
         String model = request == null ? null : delegate.resolveModel(request.model());
         try (SpanHandle span = scope.start(TraceSpan.Kind.LLM, "llm." + (model == null ? "unknown" : model))) {
-            span.attr("gen_ai.request.stream", true);
+            span.attr("gen_ai.request.stream", true)
+                    .attr("protocol", ProtocolLog.FUNCTION_CALLING)
+                    .attr("gen_ai.protocol", ProtocolLog.FUNCTION_CALLING)
+                    .attr("gen_ai.tool_calling_mode", modeOf().name());
             if (model != null) {
                 span.model(model).attr("gen_ai.request.model", model);
             }
@@ -77,22 +112,55 @@ public final class TracingLlmClient implements LlmClient {
                     span.tokens(resp.promptTokens(), resp.completionTokens());
                 }
                 span.detail(composeDetail(request, resp));
+                observe(request, resp, null, System.currentTimeMillis() - t0);
                 return resp;
             } catch (RuntimeException e) {
                 span.error(e);
                 span.detail(composeErrorDetail(request, e));
+                observe(request, null, e, System.currentTimeMillis() - t0);
                 throw e;
             }
         }
     }
 
-    private Map<String, Object> composeDetail(LlmClient.ChatRequest request, LlmClient.ChatResponse resp) {
+    private ToolCallingMode modeOf() {
+        ToolCallingMode mode = delegate.callingMode();
+        return mode == null ? ToolCallingMode.NATIVE_TOOLS : mode;
+    }
+
+    /** 协议底层日志 + 指标（协议/模式/模型/结果），任何异常吞掉不影响调用。 */
+    private void observe(FunctionCallingModel.ChatRequest request, FunctionCallingModel.ChatResponse resp,
+                         RuntimeException error, long durationMs) {
+        try {
+            String model = request == null ? null : delegate.resolveModel(request.model());
+            ToolCallingMode mode = modeOf();
+            String outcome = error == null ? "ok" : "error";
+
+            ProtocolLog.llm(ProtocolLog.FUNCTION_CALLING, mode.name().toLowerCase(), request, resp, model,
+                    durationMs, error);
+            if (metrics != null) {
+                Map<String, String> tags = new LinkedHashMap<>();
+                tags.put("protocol", ProtocolLog.FUNCTION_CALLING);
+                tags.put("mode", mode.name().toLowerCase());
+                tags.put("model", model == null || model.isBlank() ? "unknown" : model);
+                tags.put("outcome", outcome);
+                metrics.count("agent_protocol_llm_calls_total", tags, 1);
+                Map<String, String> msTags = new LinkedHashMap<>(tags);
+                msTags.remove("outcome");
+                metrics.observe("agent_protocol_llm_ms", msTags, durationMs);
+            }
+        } catch (RuntimeException ignored) {
+            // 可观察性失败不影响模型调用
+        }
+    }
+
+    private Map<String, Object> composeDetail(FunctionCallingModel.ChatRequest request, FunctionCallingModel.ChatResponse resp) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", request == null ? null : delegate.resolveModel(request.model()));
         payload.put("temperature", request == null ? null : request.temperature());
         List<Map<String, Object>> msgs = new ArrayList<>();
         if (request != null && request.messages() != null) {
-            for (LlmClient.Message m : request.messages()) {
+            for (FunctionCallingModel.Message m : request.messages()) {
                 Map<String, Object> mm = new LinkedHashMap<>();
                 mm.put("role", m.role());
                 mm.put("content", m.content() == null ? "" : Redactor.summary(m.content(), DetailSanitizer.MAX_STRING));
@@ -122,7 +190,7 @@ public final class TracingLlmClient implements LlmClient {
         return payload;
     }
 
-    private Map<String, Object> composeErrorDetail(LlmClient.ChatRequest request, RuntimeException e) {
+    private Map<String, Object> composeErrorDetail(FunctionCallingModel.ChatRequest request, RuntimeException e) {
         Map<String, Object> payload = composeDetail(request, null);
         payload.put("error", e == null ? null : e.getClass().getSimpleName() + ": " + e.getMessage());
         return payload;

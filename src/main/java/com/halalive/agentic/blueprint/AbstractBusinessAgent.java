@@ -6,7 +6,7 @@ package com.halalive.agentic.blueprint;
 import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.capability.Tool;
 import com.halalive.agentic.orchestration.AgentStreamSink;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import com.halalive.agentic.session.Session;
 import com.halalive.agentic.session.SessionMemoryBridge;
 
@@ -19,7 +19,7 @@ import java.util.concurrent.CompletableFuture;
  *
  * <pre>
  * public final class CsAgent extends AbstractBusinessAgent {
- *     public CsAgent(LlmClient llm) { super(llm); }
+ *     public CsAgent(FunctionCallingModel llm) { super(llm); }
  *     protected String id() { return "cs-agent"; }
  *     protected String instructions() { return "你是 HalaLive 客服……"; }
  *     protected ExecutionMode mode() { return ExecutionMode.REACT; }
@@ -37,7 +37,7 @@ public abstract class AbstractBusinessAgent implements AutoCloseable {
 
     private final BusinessAgent delegate;
 
-    protected AbstractBusinessAgent(LlmClient llm) {
+    protected AbstractBusinessAgent(FunctionCallingModel llm) {
         this.delegate = new BusinessAgent(blueprint(), llm);
     }
 

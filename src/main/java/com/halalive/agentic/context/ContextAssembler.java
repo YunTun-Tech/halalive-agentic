@@ -3,7 +3,7 @@
  */
 package com.halalive.agentic.context;
 
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 
 import java.util.ArrayList;
 import java.util.LinkedList;
@@ -26,7 +26,7 @@ import java.util.List;
 public final class ContextAssembler {
 
     /** 装配结果。 */
-    public record Assembled(List<LlmClient.Message> messages, int droppedMessages, int estimatedTokens) {
+    public record Assembled(List<FunctionCallingModel.Message> messages, int droppedMessages, int estimatedTokens) {
     }
 
     private final ContextBudget budget;
@@ -40,17 +40,17 @@ public final class ContextAssembler {
      * @param history 历史消息（按时间升序），通常来自 Session.history
      * @param user    当前用户输入
      */
-    public Assembled assemble(String system, List<LlmClient.Message> history, String user) {
+    public Assembled assemble(String system, List<FunctionCallingModel.Message> history, String user) {
         String sys = system == null ? "" : system;
-        List<LlmClient.Message> kept = new ArrayList<>();
+        List<FunctionCallingModel.Message> kept = new ArrayList<>();
         int dropped = 0;
 
-        List<LlmClient.Message> recent = history == null ? List.of() : new ArrayList<>(history);
+        List<FunctionCallingModel.Message> recent = history == null ? List.of() : new ArrayList<>(history);
         // 从新到旧挑选
-        LinkedList<LlmClient.Message> chosen = new LinkedList<>();
+        LinkedList<FunctionCallingModel.Message> chosen = new LinkedList<>();
         int used = TokenEstimator.estimate(sys) + TokenEstimator.estimate(user);
         for (int i = recent.size() - 1; i >= 0; i--) {
-            LlmClient.Message m = clip(recent.get(i));
+            FunctionCallingModel.Message m = clip(recent.get(i));
             int cost = TokenEstimator.estimate(m.content());
             boolean mustKeep = chosen.size() < budget.keepRecentMessages();
             if (!mustKeep && used + cost > budget.maxPromptTokens()) {
@@ -68,23 +68,23 @@ public final class ContextAssembler {
             used = TokenEstimator.estimate(sys) + userTokens;
         }
 
-        kept.add(new LlmClient.Message("system", sys));
+        kept.add(new FunctionCallingModel.Message("system", sys));
         kept.addAll(chosen);
-        kept.add(new LlmClient.Message("user", user == null ? "" : user));
+        kept.add(new FunctionCallingModel.Message("user", user == null ? "" : user));
         return new Assembled(List.copyOf(kept), dropped, used);
     }
 
     /** 工具观察按预算截断，避免单条结果撑爆上下文。 */
-    public LlmClient.Message clip(LlmClient.Message m) {
+    public FunctionCallingModel.Message clip(FunctionCallingModel.Message m) {
         if (m == null) {
-            return new LlmClient.Message("user", "");
+            return new FunctionCallingModel.Message("user", "");
         }
         String c = m.content() == null ? "" : m.content();
         if (c.length() <= budget.maxToolObservationChars()) {
             return m;
         }
         String clipped = c.substring(0, budget.maxToolObservationChars()) + "…[截断]";
-        return new LlmClient.Message(m.role(), clipped, m.toolCallId(), m.toolCalls());
+        return new FunctionCallingModel.Message(m.role(), clipped, m.toolCallId(), m.toolCalls());
     }
 
     /** system 超预算时尽量保留指令前缀（按 token 预算二分截断，不再误用 token/4 当字符数）。 */

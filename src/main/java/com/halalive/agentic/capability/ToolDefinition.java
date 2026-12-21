@@ -47,12 +47,25 @@ public class ToolDefinition {
     private String displayName;
     /** Chinese display description for admin UI */
     private String displayDescription;
+    /** 标准：输入 JSON Schema（OpenAI tools / Anthropic / MCP 同一格式）。新工具一律写这里。 */
     private String inputSchemaJson;
+
+    /**
+     * @deprecated 标准 schema 字段是 {@link #inputSchemaJson}（JSON Schema）；本字段是历史重复表达，
+     *             仅兼容存量工具定义，新工具不要再写。{@code OpenAiLlmClient} / {@code ToolCallTextCodec}
+     *             仍会在 {@code inputSchemaJson} 为空时回退读它。
+     */
+    @Deprecated
     private List<ParameterDef> parameters;
+
     private Set<String> tags;
     private boolean requiresApproval;
     private Map<String, Object> metadata;
 
+    /**
+     * @deprecated 用 {@link #inputSchemaJson}（JSON Schema）；保留不删，兼容存量工具。
+     */
+    @Deprecated
     @Data
     @Builder
     public static class ParameterDef {

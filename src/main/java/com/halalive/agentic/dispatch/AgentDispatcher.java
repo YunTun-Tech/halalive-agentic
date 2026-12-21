@@ -30,7 +30,7 @@ import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.blueprint.AgentBlueprint;
 import com.halalive.agentic.blueprint.BlueprintRegistry;
 import com.halalive.agentic.blueprint.BusinessAgent;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -51,7 +51,7 @@ public class AgentDispatcher {
     private static final String LOG_TAG = "[AGENT-DISPATCH]";
 
     private final BlueprintRegistry registry;
-    private final LlmClient llm;
+    private final FunctionCallingModel llm;
     private final com.halalive.agentic.observe.MetricsSink metricsSink;
     private final com.halalive.agentic.trace.TraceRecorder traceRecorder;
     private final com.halalive.agentic.trace.SpanRecorder spanRecorder;
@@ -62,13 +62,13 @@ public class AgentDispatcher {
     /** 记忆供给器：null = 沿用 BusinessAgent 的进程内默认实现。 */
     private final MemoryModulesProvider memoryProvider;
 
-    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm) {
+    public AgentDispatcher(BlueprintRegistry registry, FunctionCallingModel llm) {
         this(registry, llm, null, null,
                 com.halalive.agentic.trace.SpanRecorder.noop(),
                 com.halalive.agentic.trace.TraceSampler.always(), null, null, false);
     }
 
-    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
+    public AgentDispatcher(BlueprintRegistry registry, FunctionCallingModel llm,
                            com.halalive.agentic.observe.MetricsSink metricsSink,
                            com.halalive.agentic.trace.TraceRecorder traceRecorder,
                            com.halalive.agentic.trace.SpanRecorder spanRecorder,
@@ -77,7 +77,7 @@ public class AgentDispatcher {
         this(registry, llm, metricsSink, traceRecorder, spanRecorder, traceSampler, eventBus, null, false);
     }
 
-    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
+    public AgentDispatcher(BlueprintRegistry registry, FunctionCallingModel llm,
                            com.halalive.agentic.observe.MetricsSink metricsSink,
                            com.halalive.agentic.trace.TraceRecorder traceRecorder,
                            com.halalive.agentic.trace.SpanRecorder spanRecorder,
@@ -93,7 +93,7 @@ public class AgentDispatcher {
      * @param memoryProvider 记忆供给器；null = 每次执行创建进程内记忆（旧行为）。
      *                       传入时由 BusinessAgent 负责 close（含 flush 落库）。
      */
-    public AgentDispatcher(BlueprintRegistry registry, LlmClient llm,
+    public AgentDispatcher(BlueprintRegistry registry, FunctionCallingModel llm,
                            com.halalive.agentic.observe.MetricsSink metricsSink,
                            com.halalive.agentic.trace.TraceRecorder traceRecorder,
                            com.halalive.agentic.trace.SpanRecorder spanRecorder,

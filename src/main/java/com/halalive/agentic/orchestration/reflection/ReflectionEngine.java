@@ -8,7 +8,7 @@ import com.halalive.agentic.agent.AgentContext;
 import com.halalive.agentic.agent.AgentResult;
 import com.halalive.agentic.orchestration.AgentEngine;
 import com.halalive.agentic.orchestration.EngineSupport;
-import com.halalive.agentic.orchestration.llm.LlmClient;
+import com.halalive.agentic.protocol.functioncalling.FunctionCallingModel;
 import com.halalive.agentic.session.Session;
 import com.halalive.agentic.session.SessionMemoryBridge;
 
@@ -50,25 +50,25 @@ public final class ReflectionEngine implements AgentEngine {
 
     private final Critic critic;
     private final Reviser reviser;
-    private final LlmClient drafter;
+    private final FunctionCallingModel drafter;
     private final SessionMemoryBridge memoryBridge;
     private final int maxRounds;
     private final double temperature;
     private final ExecutorService pool;
 
-    public ReflectionEngine(LlmClient llm, String model) {
+    public ReflectionEngine(FunctionCallingModel llm, String model) {
         this(defaultCritic(llm, model), defaultReviser(llm, model), llm, null, 2, 0.2);
     }
 
     /** 默认评审器 + 修订器 + 记忆桥：业务侧的标准装配入口。 */
-    public static ReflectionEngine withDefaults(LlmClient llm, String model,
+    public static ReflectionEngine withDefaults(FunctionCallingModel llm, String model,
                                                 SessionMemoryBridge bridge,
                                                 int maxRounds, double temperature) {
         return new ReflectionEngine(defaultCritic(llm, model), defaultReviser(llm, model),
                 llm, bridge, maxRounds, temperature);
     }
 
-    public ReflectionEngine(Critic critic, Reviser reviser, LlmClient drafter,
+    public ReflectionEngine(Critic critic, Reviser reviser, FunctionCallingModel drafter,
                             SessionMemoryBridge memoryBridge, int maxRounds, double temperature) {
         this.critic = critic;
         this.reviser = reviser;
@@ -131,10 +131,10 @@ public final class ReflectionEngine implements AgentEngine {
     }
 
     private String complete(String model, String system, String user, int[] tokens) {
-        LlmClient.ChatResponse resp = drafter.complete(new LlmClient.ChatRequest(
+        FunctionCallingModel.ChatResponse resp = drafter.complete(new FunctionCallingModel.ChatRequest(
                 model,
-                List.of(new LlmClient.Message("system", system),
-                        new LlmClient.Message("user", user)),
+                List.of(new FunctionCallingModel.Message("system", system),
+                        new FunctionCallingModel.Message("user", user)),
                 List.of(), temperature));
         if (resp != null) {
             tokens[0] += resp.promptTokens();
@@ -143,23 +143,23 @@ public final class ReflectionEngine implements AgentEngine {
         return resp == null || resp.content() == null ? "" : resp.content();
     }
 
-    private static Critic defaultCritic(LlmClient llm, String model) {
+    private static Critic defaultCritic(FunctionCallingModel llm, String model) {
         return (goal, draft) -> {
-            LlmClient.ChatResponse r = llm.complete(new LlmClient.ChatRequest(model, List.of(
-                    new LlmClient.Message("system", """
+            FunctionCallingModel.ChatResponse r = llm.complete(new FunctionCallingModel.ChatRequest(model, List.of(
+                    new FunctionCallingModel.Message("system", """
                             你是严格的评审员。检查草稿是否达成目标、是否准确、是否越权承诺。
                             合格只回 OK；不合格列出 1-3 条具体问题，不要重写。
                             """),
-                    new LlmClient.Message("user", "目标：" + goal + "\n草稿：" + draft)), List.of(), 0.0));
+                    new FunctionCallingModel.Message("user", "目标：" + goal + "\n草稿：" + draft)), List.of(), 0.0));
             return r == null || r.content() == null ? "OK" : r.content();
         };
     }
 
-    private static Reviser defaultReviser(LlmClient llm, String model) {
+    private static Reviser defaultReviser(FunctionCallingModel llm, String model) {
         return (goal, draft, critique) -> {
-            LlmClient.ChatResponse r = llm.complete(new LlmClient.ChatRequest(model, List.of(
-                    new LlmClient.Message("system", "按评审意见修订草稿，保持简洁，只输出修订后的正文。"),
-                    new LlmClient.Message("user", "目标：" + goal + "\n草稿：" + draft
+            FunctionCallingModel.ChatResponse r = llm.complete(new FunctionCallingModel.ChatRequest(model, List.of(
+                    new FunctionCallingModel.Message("system", "按评审意见修订草稿，保持简洁，只输出修订后的正文。"),
+                    new FunctionCallingModel.Message("user", "目标：" + goal + "\n草稿：" + draft
                             + "\n评审意见：" + critique)), List.of(), 0.2));
             return r == null || r.content() == null ? draft : r.content();
         };

@@ -35,6 +35,8 @@ import java.util.TreeMap;
  * <p>失败策略：429/5xx 指数退避重试（默认 2 次）；仍失败抛 {@link IllegalStateException}，
  * 由上层（引擎/异步超时）降级。</p>
  *
+ * <p>标准协议①的原生实现（{@link com.halalive.agentic.protocol.functioncalling.ToolCallingMode#NATIVE_TOOLS}）。</p>
+ *
  * @author devon
  */
 public final class OpenAiLlmClient implements LlmClient {
